@@ -1,0 +1,1967 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cognitive &amp; Swarm Sandbox — Multi-Axis Reasoning Suite</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 0;
+      background-color: var(--background);
+      color: var(--foreground);
+      min-height: 100vh;
+    }
+    .focus-ring:focus-visible {
+      outline: 2px solid var(--primary);
+      outline-offset: 2px;
+    }
+    .grid-cell {
+      transition: transform 120ms ease, background-color 120ms ease, border-color 120ms ease;
+    }
+    .grid-cell:hover { transform: scale(1.04); }
+    .fade-in { animation: fadeIn 220ms ease-out; }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .pulse-ring { animation: pulseRing 1.8s ease-in-out infinite; }
+    @keyframes pulseRing {
+      0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--primary) 45%, transparent); }
+      50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--primary) 0%, transparent); }
+    }
+    .tile-0 { background: color-mix(in srgb, var(--foreground) 6%, transparent); }
+    .tile-1 { background: var(--chart-1); }
+    .tile-2 { background: var(--chart-2); }
+    .tile-3 { background: var(--chart-3); }
+    .tile-4 { background: var(--chart-4); }
+    .tint-primary { background: color-mix(in srgb, var(--primary) 14%, transparent); border-color: var(--primary); }
+    .tint-success { background: color-mix(in srgb, var(--success) 14%, transparent); border-color: color-mix(in srgb, var(--success) 45%, transparent); color: var(--success); }
+    .tint-warning { background: color-mix(in srgb, var(--warning) 14%, transparent); border-color: color-mix(in srgb, var(--warning) 45%, transparent); color: var(--warning); }
+    .tint-error { background: color-mix(in srgb, var(--error) 14%, transparent); border-color: color-mix(in srgb, var(--error) 45%, transparent); color: var(--error); }
+    .wall-cell { background: color-mix(in srgb, var(--foreground) 18%, transparent); border-color: color-mix(in srgb, var(--foreground) 30%, transparent); }
+    .wall-inner { background: color-mix(in srgb, var(--foreground) 38%, transparent); }
+    .probe-trail { background: color-mix(in srgb, var(--primary) 35%, transparent); }
+    .card-highlight { border-color: color-mix(in srgb, var(--primary) 55%, transparent); }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased">
+  <div id="app" class="max-w-4xl mx-auto px-4 sm:px-6 py-6 space-y-5">
+    <header class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 flex flex-col gap-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2.5">
+          <div class="w-8 h-8 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] flex items-center justify-center font-bold text-sm" aria-hidden="true">CS</div>
+          <div>
+            <h1 class="text-base font-semibold leading-tight">Cognitive &amp; Swarm Sandbox</h1>
+            <p class="text-xs text-[var(--muted-foreground)]">9-Axis Procedural Reasoning &amp; Coordination Suite</p>
+          </div>
+        </div>
+        <div class="flex items-center gap-2 text-xs">
+          <span id="seed-badge" class="font-mono px-2 py-1 rounded-md bg-[var(--content)] border border-[var(--border)] text-[var(--muted-foreground)]"></span>
+          <button id="restart-btn" type="button" class="focus-ring px-2.5 py-1 rounded-md bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] hover:opacity-90 cursor-pointer font-medium">
+            New Seed
+          </button>
+        </div>
+      </div>
+      <nav aria-label="Test progress" id="stepper" class="flex flex-wrap gap-1.5 pt-2 border-t border-[var(--card-border)]"></nav>
+    </header>
+
+    <main id="stage" class="fade-in" aria-live="polite"></main>
+  </div>
+
+<script>
+(() => {
+  // =========================================================================
+  // SEEDED PRNG (Mulberry32)
+  // =========================================================================
+  function createRNG(seed) {
+    let a = seed >>> 0;
+    return function() {
+      a |= 0;
+      a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  function shuffle(arr, rng) {
+    const a = arr.slice();
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      [a[i], a[j]] = [a[j], a[i]];
+    }
+    return a;
+  }
+  function randInt(min, max, rng) {
+    return min + Math.floor(rng() * (max - min + 1));
+  }
+
+  // =========================================================================
+  // MODULE CATALOG & SELECTABLE TRACKS
+  // =========================================================================
+  const MODULE_META = {
+    m1a: { short: 'Abstraction', name: 'Fluid Abstraction', label: '1. Rule Induction' },
+    m1b: { short: 'Flexibility', name: 'Adaptive Flexibility', label: '2. Rule Shift' },
+    m2:  { short: 'Discovery',   name: 'Active Discovery',     label: '3. Black Box' },
+    m3:  { short: 'Planning',    name: 'Strategic Planning',   label: '4. Planning' },
+    m4:  { short: 'Calibration', name: 'Epistemic Calibration',label: '5. Calibration' },
+    m6:  { short: 'Causality',   name: 'Causal Inference',     label: '6. Confounders' },
+    m7:  { short: 'Bayes',       name: 'Bayesian Diagnosis',   label: '7. Noisy Bayes' },
+    m8:  { short: 'Transfer',    name: 'Compositional Transfer',label: '8. Transfer' },
+    m9:  { short: 'Swarm',       name: 'Swarm Coordination',   label: '9. Swarm Coord' },
+  };
+
+  const TRACKS = {
+    express: {
+      id: 'express',
+      title: 'Express 2-Minute Pilot (4 modules, 1 round each)',
+      time: '~2–3 min',
+      desc: 'Fastest way to sample all four new axes (1 Causal Confounder, 1 Noisy Bayes reactor, 1 order-sensitive Transfer, and Swarm Coordinator).',
+      modules: ['m6', 'm7', 'm8', 'm9'],
+      express: true,
+    },
+    new4: {
+      id: 'new4',
+      title: 'New Reasoning + Swarm Track (4 modules, full)',
+      time: '~6–8 min',
+      desc: 'Full multi-round run of Causal Confounders, Noisy Bayesian Diagnosis, Compositional Transfer, and Swarm Coordinator.',
+      modules: ['m6', 'm7', 'm8', 'm9'],
+      express: false,
+    },
+    full: {
+      id: 'full',
+      title: 'Full Combined Suite (All 9 modules)',
+      time: '~12–16 min',
+      desc: 'Run every solo core module, extended reasoning module, and the Swarm Coordinator for a complete 9-axis profile.',
+      modules: ['m1a', 'm1b', 'm2', 'm3', 'm4', 'm6', 'm7', 'm8', 'm9'],
+      express: false,
+    },
+    core: {
+      id: 'core',
+      title: 'Solo Core Baseline (Modules 1–5)',
+      time: '~6 min',
+      desc: 'The original five-module deterministic reasoning baseline.',
+      modules: ['m1a', 'm1b', 'm2', 'm3', 'm4'],
+      express: false,
+    },
+    swarm: {
+      id: 'swarm',
+      title: 'Swarm Coordinator Only (Module 9)',
+      time: '~2 min',
+      desc: 'Pilot multi-worker dispatch, partial visibility, and Byzantine fault quarantine directly.',
+      modules: ['m9'],
+      express: false,
+    },
+  };
+
+  // Canonical debrief thresholds shared with reasoning_eval/debrief.py and SPEC.md
+  const DEBRIEF_THRESHOLDS = { ceiling: 95, floor: 25, biasTolerance: 0.08 };
+
+  let state = null;
+  let activeKeyHandler = null;
+
+  function initSession(customSeed, trackId = 'express') {
+    if (activeKeyHandler) {
+      window.removeEventListener('keydown', activeKeyHandler);
+      activeKeyHandler = null;
+    }
+    const seed = customSeed ?? ((Date.now() ^ (Math.random() * 0xFFFFFFFF)) >>> 0);
+    const rng = createRNG(seed);
+    state = {
+      seed,
+      rng,
+      selectedTrack: trackId,
+      expressMode: Boolean(TRACKS[trackId].express),
+      activeModules: TRACKS[trackId].modules.slice(),
+      stage: 'intro',
+      startedAt: Date.now(),
+      telemetry: {
+        m1a: { rounds: [], score: null },
+        m1b: { phases: [], totalTrials: 0, perseverativeErrors: 0, nonPerseverativeErrors: 0, score: null },
+        m2:  { secret: null, experiments: [], infoGainRatios: [], redundantCount: 0, predictions: [], remainingAtTest: 30, score: null },
+        m3:  { rounds: [], score: null },
+        m4:  { items: [], brier: 0, bias: 0, trapAccuracy: 0, detAccuracy: 0, score: null },
+        m6:  { rounds: [], score: null },
+        m7:  { rounds: [], score: null },
+        m8:  { rounds: [], score: null },
+        m9:  { dispatches: [], trueCore: 0, faultyWorker: '', faultMode: '', predictedCore: null, flaggedWorker: null, confidence: null, score: null },
+      },
+      m1aState: null, m1bState: null, m2State: null, m3State: null, m4State: null,
+      m6State: null, m7State: null, m8State: null, m9State: null,
+    };
+    document.getElementById('seed-badge').textContent = `Seed #${seed.toString(16).toUpperCase().slice(0, 6)}`;
+    render();
+  }
+
+  function nextStageAfter(currentId) {
+    const idx = state.activeModules.indexOf(currentId);
+    if (idx === -1 || idx + 1 >= state.activeModules.length) return 'results';
+    return state.activeModules[idx + 1];
+  }
+
+  function nextLabelAfter(currentId) {
+    const nxt = nextStageAfter(currentId);
+    return nxt === 'results' ? 'View Capability Profile →' : `Continue to ${MODULE_META[nxt].label} →`;
+  }
+
+  function setStage(stageId) {
+    if (activeKeyHandler) {
+      window.removeEventListener('keydown', activeKeyHandler);
+      activeKeyHandler = null;
+    }
+    state.stage = stageId;
+    if (stageId === 'm1a' && !state.m1aState) initM1A();
+    if (stageId === 'm1b' && !state.m1bState) initM1B();
+    if (stageId === 'm2' && !state.m2State) initM2();
+    if (stageId === 'm3' && !state.m3State) initM3();
+    if (stageId === 'm4' && !state.m4State) initM4();
+    if (stageId === 'm6' && !state.m6State) initM6();
+    if (stageId === 'm7' && !state.m7State) initM7();
+    if (stageId === 'm8' && !state.m8State) initM8();
+    if (stageId === 'm9' && !state.m9State) initM9();
+    render();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function renderStepper() {
+    const nav = document.getElementById('stepper');
+    const mods = state.activeModules;
+    const curIdx = state.stage === 'intro' ? -1 : state.stage === 'results' ? mods.length : mods.indexOf(state.stage);
+    nav.innerHTML = mods.map((mId, i) => {
+      const done = curIdx > i;
+      const active = curIdx === i;
+      const cls = done
+        ? 'tint-success'
+        : active
+        ? 'tint-primary text-[var(--primary)] font-semibold'
+        : 'bg-[var(--content)] text-[var(--muted-foreground)] border-[var(--border)]';
+      return `<div class="flex-1 min-w-[100px] px-2 py-1.5 rounded-lg border text-xs text-center truncate ${cls}">
+        ${done ? '✓ ' : ''}${MODULE_META[mId].label}
+      </div>`;
+    }).join('');
+  }
+
+  // =========================================================================
+  // SHARED GRID HELPERS
+  // =========================================================================
+  function makeEmptyGrid(n = 5) { return Array.from({ length: n }, () => Array(n).fill(0)); }
+  function cloneGrid(g) { return g.map(r => r.slice()); }
+  function gridsEqual(a, b) {
+    for (let r = 0; r < a.length; r++) {
+      for (let c = 0; c < a[0].length; c++) if (a[r][c] !== b[r][c]) return false;
+    }
+    return true;
+  }
+  function renderMiniGrid(grid, interactive = false, sizePx = 22, cellClass = 'm1a-cell') {
+    const n = grid.length;
+    const cells = [];
+    for (let r = 0; r < n; r++) {
+      for (let c = 0; c < n; c++) {
+        const v = grid[r][c];
+        const marker = v === 1 ? '●' : v === 2 ? '◆' : '';
+        if (interactive) {
+          cells.push(`<button type="button" data-r="${r}" data-c="${c}"
+            aria-label="Row ${r + 1} Column ${c + 1}, ${v === 0 ? 'empty' : 'color ' + v}"
+            class="${cellClass} grid-cell focus-ring rounded border border-[var(--border)] flex items-center justify-center text-xs font-bold cursor-pointer tile-${v}"
+            style="width:${sizePx}px;height:${sizePx}px;color:var(--background);">${marker}</button>`);
+        } else {
+          cells.push(`<div class="rounded border border-[var(--border)] flex items-center justify-center text-[10px] font-bold tile-${v}"
+            style="width:${sizePx}px;height:${sizePx}px;color:var(--background);">${marker}</div>`);
+        }
+      }
+    }
+    return `<div class="inline-grid gap-1 p-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" style="grid-template-columns:repeat(${n}, ${sizePx}px);">${cells.join('')}</div>`;
+  }
+
+  // =========================================================================
+  // MODULE 1A: HIDDEN RULE MACHINE (Adaptive Procedural 5x5 Grid Induction)
+  // =========================================================================
+  const GRID_RULES = {
+    t1_mirror: {
+      tier: 1, name: 'Horizontal Reflection + Recolor',
+      desc: 'Each Color-1 tile on the left is mirrored horizontally across the center column into Color 2.',
+      generate(rng) {
+        const inp = makeEmptyGrid(5);
+        const coords = [];
+        for (let r = 0; r < 5; r++) for (let c = 0; c < 2; c++) coords.push([r, c]);
+        const chosen = shuffle(coords, rng).slice(0, randInt(3, 5, rng));
+        for (const [r, c] of chosen) inp[r][c] = 1;
+        const out = cloneGrid(inp);
+        for (const [r, c] of chosen) out[r][4 - c] = 2;
+        return { inp, out };
+      }
+    },
+    t1_gravity: {
+      tier: 1, name: 'Color-Selective Gravity',
+      desc: 'Color-2 blocks stay fixed; Color-1 tiles fall straight down until hitting the floor or another tile.',
+      generate(rng) {
+        const inp = makeEmptyGrid(5);
+        const obsCols = shuffle([0, 1, 2, 3, 4], rng).slice(0, 2);
+        const obsRows = [randInt(2, 3, rng), randInt(2, 3, rng)];
+        inp[obsRows[0]][obsCols[0]] = 2; inp[obsRows[1]][obsCols[1]] = 2;
+        inp[randInt(0, obsRows[0] - 1, rng)][obsCols[0]] = 1;
+        let placed = 1, guard = 0;
+        while (placed < 5 && guard++ < 80) {
+          const r = randInt(0, 3, rng), c = randInt(0, 4, rng);
+          if (inp[r][c] === 0) { inp[r][c] = 1; placed++; }
+        }
+        const out = makeEmptyGrid(5);
+        for (let c = 0; c < 5; c++) {
+          for (let r = 0; r < 5; r++) if (inp[r][c] === 2) out[r][c] = 2;
+          for (let r = 4; r >= 0; r--) {
+            if (inp[r][c] === 1) {
+              let nr = r;
+              while (nr + 1 < 5 && out[nr + 1][c] === 0) nr++;
+              out[nr][c] = 1;
+            }
+          }
+        }
+        return { inp, out };
+      }
+    },
+    t2_connect: {
+      tier: 2, name: 'Same-Color Anchor Beams',
+      desc: 'Each matching pair of same-colored endpoints connects with a straight line.',
+      generate(rng) {
+        for (let attempt = 0; attempt < 60; attempt++) {
+          const inp = makeEmptyGrid(5);
+          const r1 = randInt(0, 4, rng), c1a = randInt(0, 1, rng), c1b = randInt(c1a + 2, 4, rng);
+          const validCols = [0, 1, 2, 3, 4].filter(c => c < c1a || c > c1b);
+          if (!validCols.length) continue;
+          const c2 = validCols[randInt(0, validCols.length - 1, rng)];
+          const r2a = randInt(0, 1, rng), r2b = randInt(r2a + 2, 4, rng);
+          inp[r1][c1a] = 1; inp[r1][c1b] = 1; inp[r2a][c2] = 2; inp[r2b][c2] = 2;
+          const out = cloneGrid(inp);
+          for (let c = c1a; c <= c1b; c++) out[r1][c] = 1;
+          for (let r = r2a; r <= r2b; r++) out[r][c2] = 2;
+          return { inp, out };
+        }
+        const inp = makeEmptyGrid(5);
+        inp[1][0] = 1; inp[1][2] = 1; inp[0][4] = 2; inp[3][4] = 2;
+        const out = cloneGrid(inp);
+        out[1][1] = 1; out[1][4] = 2; out[2][4] = 2;
+        return { inp, out };
+      }
+    },
+    t2_bloom: {
+      tier: 2, name: 'Orthogonal Seed Bloom',
+      desc: 'Each Color-1 seed stays Color 1 and blooms into its 4 orthogonal neighbors in Color 2.',
+      generate(rng) {
+        const inp = makeEmptyGrid(5);
+        const cells = [];
+        for (let r = 0; r < 5; r++) for (let c = 0; c < 5; c++) cells.push([r, c]);
+        const sh = shuffle(cells, rng);
+        const s1 = sh[0];
+        const s2 = sh.find(([r, c]) => Math.abs(r - s1[0]) + Math.abs(c - s1[1]) >= 3) || [4 - s1[0], 4 - s1[1]];
+        inp[s1[0]][s1[1]] = 1; inp[s2[0]][s2[1]] = 1;
+        const out = cloneGrid(inp);
+        for (const [r, c] of [s1, s2]) {
+          for (const [dr, dc] of [[-1,0],[1,0],[0,-1],[0,1]]) {
+            const nr = r + dr, nc = c + dc;
+            if (nr >= 0 && nr < 5 && nc >= 0 && nc < 5 && out[nr][nc] === 0) out[nr][nc] = 2;
+          }
+        }
+        return { inp, out };
+      }
+    },
+    t3_rectfill: {
+      tier: 3, name: 'Corner-Bounded Rectangle Fill',
+      desc: 'The 4 Color-1 corners define a rectangle; fill its interior and edges (except corners) with Color 2.',
+      generate(rng) {
+        const inp = makeEmptyGrid(5);
+        const r1 = randInt(0, 2, rng), r2 = randInt(r1 + 2, 4, rng);
+        const c1 = randInt(0, 2, rng), c2 = randInt(c1 + 2, 4, rng);
+        inp[r1][c1] = 1; inp[r1][c2] = 1; inp[r2][c1] = 1; inp[r2][c2] = 1;
+        const out = cloneGrid(inp);
+        for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) if (out[r][c] === 0) out[r][c] = 2;
+        return { inp, out };
+      }
+    },
+    t3_largest: {
+      tier: 3, name: 'Dominant Cluster Filter',
+      desc: 'Keep ONLY the largest orthogonally connected cluster and recolor it to Color 2.',
+      generate(rng) {
+        for (let attempt = 0; attempt < 80; attempt++) {
+          const inp = makeEmptyGrid(5);
+          const bigSize = randInt(4, 5, rng);
+          const sr = randInt(0, 4, rng), sc = randInt(0, 4, rng);
+          const big = [[sr, sc]]; inp[sr][sc] = 1;
+          const dirs = [[-1,0],[1,0],[0,-1],[0,1]];
+          let g = 0;
+          while (big.length < bigSize && g++ < 40) {
+            const [br, bc] = big[randInt(0, big.length - 1, rng)];
+            const [dr, dc] = dirs[randInt(0, 3, rng)];
+            const nr = br + dr, nc = bc + dc;
+            if (nr >= 0 && nr < 5 && nc >= 0 && nc < 5 && inp[nr][nc] === 0) { inp[nr][nc] = 1; big.push([nr, nc]); }
+          }
+          if (big.length < 4) continue;
+          const isAdj = (r, c) => big.some(([br, bc]) => Math.abs(br - r) + Math.abs(bc - c) <= 1);
+          const free = [];
+          for (let r = 0; r < 5; r++) for (let c = 0; c < 5; c++) if (!isAdj(r, c)) free.push([r, c]);
+          if (free.length < 3) continue;
+          const sh = shuffle(free, rng);
+          const small1 = [sh[0]]; inp[sh[0][0]][sh[0][1]] = 1;
+          const adjFree = sh.slice(1).find(([r, c]) => Math.abs(r - sh[0][0]) + Math.abs(c - sh[0][1]) === 1);
+          if (adjFree) { inp[adjFree[0]][adjFree[1]] = 1; small1.push(adjFree); }
+          const singleton = sh.find(([r, c]) => !small1.some(([sr2, sc2]) => Math.abs(sr2 - r) + Math.abs(sc2 - c) <= 1));
+          if (singleton) inp[singleton[0]][singleton[1]] = 1;
+          const out = makeEmptyGrid(5);
+          for (const [r, c] of big) out[r][c] = 2;
+          return { inp, out };
+        }
+        const inp = makeEmptyGrid(5);
+        [[0,0],[0,1],[1,0],[1,1]].forEach(([r,c]) => inp[r][c] = 1);
+        [[4,3],[4,4]].forEach(([r,c]) => inp[r][c] = 1);
+        inp[3][0] = 1;
+        const out = makeEmptyGrid(5);
+        [[0,0],[0,1],[1,0],[1,1]].forEach(([r,c]) => out[r][c] = 2);
+        return { inp, out };
+      }
+    }
+  };
+
+  function generateRuleRound(ruleKey, rng) {
+    const rule = GRID_RULES[ruleKey];
+    const items = [];
+    let guard = 0;
+    while (items.length < 4 && guard++ < 100) {
+      const sample = rule.generate(rng);
+      if (!items.some(it => gridsEqual(it.inp, sample.inp))) items.push(sample);
+    }
+    return { ruleKey, rule, examples: items.slice(0, 3), test: items[3], shownExamples: 2, userGrid: makeEmptyGrid(5), selectedColor: 2, submitted: false, correct: false, startedAt: Date.now() };
+  }
+
+  function initM1A() {
+    const rng = state.rng;
+    const t1 = shuffle(['t1_mirror', 't1_gravity'], rng);
+    const t2 = shuffle(['t2_connect', 't2_bloom'], rng);
+    const t3 = shuffle(['t3_rectfill', 't3_largest'], rng);
+    state.m1aState = { pools: { 1: t1, 2: t2, 3: t3 }, roundIdx: 0, totalRounds: 3, currentTier: 2, round: generateRuleRound(t2.shift(), rng) };
+  }
+
+  function advanceM1A() {
+    const ms = state.m1aState;
+    if (ms.roundIdx + 1 >= ms.totalRounds) {
+      const rounds = state.telemetry.m1a.rounds;
+      let weightedSum = 0, maxPossible = 0;
+      for (const r of rounds) {
+        const w = r.tier === 3 ? 1.25 : r.tier === 2 ? 1.0 : 0.8;
+        maxPossible += w;
+        if (r.correct) weightedSum += w * (r.examplesUsed === 2 ? 1.0 : 0.86);
+      }
+      const tierBonus = rounds.filter(r => r.tier === 3 && r.correct).length * 4;
+      state.telemetry.m1a.score = Math.min(100, Math.round((weightedSum / Math.max(1, maxPossible)) * 92 + tierBonus));
+      setStage(nextStageAfter('m1a'));
+      return;
+    }
+    let nextTier = ms.round.correct ? Math.min(3, ms.currentTier + 1) : Math.max(1, ms.currentTier - 1);
+    if (!ms.pools[nextTier].length) nextTier = [3, 2, 1].find(t => ms.pools[t].length > 0);
+    ms.currentTier = nextTier;
+    ms.roundIdx++;
+    ms.round = generateRuleRound(ms.pools[nextTier].shift(), state.rng);
+    render();
+  }
+
+  function renderM1A() {
+    const ms = state.m1aState, rd = ms.round;
+    const tierLabel = rd.rule.tier === 1 ? 'Tier 1 (Foundational)' : rd.rule.tier === 2 ? 'Tier 2 (Intermediate)' : 'Tier 3 (Advanced)';
+    const examplesHtml = rd.examples.slice(0, rd.shownExamples).map((ex, i) => `
+      <div class="bg-[var(--content)] border border-[var(--border)] rounded-xl p-3 flex flex-col items-center gap-2">
+        <span class="text-xs font-medium text-[var(--muted-foreground)]">Example ${i + 1}</span>
+        <div class="flex items-center gap-2.5">${renderMiniGrid(ex.inp, false, 20)}<span class="text-[var(--muted-foreground)] font-bold">→</span>${renderMiniGrid(ex.out, false, 20)}</div>
+      </div>`).join('');
+    return `
+      <section class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-5 space-y-5">
+        <div class="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-[var(--card-border)]">
+          <div>
+            <div class="flex items-center gap-2">
+              <span class="text-xs font-semibold uppercase tracking-wider text-[var(--primary)]">Module 1 · Fluid Abstraction</span>
+              <span class="text-xs px-2 py-0.5 rounded-full bg-[var(--content)] border border-[var(--border)] text-[var(--muted-foreground)]">${tierLabel}</span>
+            </div>
+            <h2 class="text-lg font-semibold mt-0.5">Hidden Rule Machine — Round ${ms.roundIdx + 1} of ${ms.totalRounds}</h2>
+            <p class="text-xs text-[var(--muted-foreground)] mt-1">Infer the visual transformation from the examples, then paint the output grid.</p>
+          </div>
+          ${!rd.submitted && rd.shownExamples < 3 ? `<button id="m1a-extra" type="button" class="focus-ring text-xs px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--content)] hover:border-[var(--primary)] cursor-pointer">+ Request 3rd Example <span class="text-[var(--muted-foreground)]">(trades efficiency)</span></button>` : ''}
+        </div>
+        <div class="grid grid-cols-1 ${rd.shownExamples === 3 ? 'md:grid-cols-3' : 'md:grid-cols-2'} gap-3">${examplesHtml}</div>
+        <div class="bg-[var(--content)] border border-[var(--border)] rounded-xl p-4">
+          <div class="flex flex-col md:flex-row items-center justify-center gap-6">
+            <div class="flex flex-col items-center gap-2"><span class="text-xs font-semibold text-[var(--muted-foreground)] uppercase">Test Input</span>${renderMiniGrid(rd.test.inp, false, 34)}</div>
+            <div class="text-xl font-bold text-[var(--muted-foreground)]">→</div>
+            <div class="flex flex-col items-center gap-2"><span class="text-xs font-semibold text-[var(--primary)] uppercase">Your Output</span>${renderMiniGrid(rd.userGrid, !rd.submitted, 34, 'm1a-cell')}</div>
+            ${rd.submitted && !rd.correct ? `<div class="flex flex-col items-center gap-2"><span class="text-xs font-semibold text-[var(--success)] uppercase">True Output</span>${renderMiniGrid(rd.test.out, false, 34)}</div>` : ''}
+          </div>
+          ${!rd.submitted ? `
+            <div class="mt-4 pt-3 border-t border-[var(--card-border)] flex flex-wrap items-center justify-between gap-3">
+              <div class="flex items-center gap-2">
+                <span class="text-xs text-[var(--muted-foreground)]">Brush:</span>
+                ${[{id:1,label:'● Color 1'},{id:2,label:'◆ Color 2'},{id:0,label:'Eraser'}].map(b => `
+                  <button type="button" data-brush="${b.id}" class="m1a-brush focus-ring text-xs px-2.5 py-1.5 rounded-lg border cursor-pointer flex items-center gap-1.5 ${rd.selectedColor === b.id ? 'tint-primary font-semibold' : 'border-[var(--border)] bg-[var(--card)]'}">
+                    ${b.id > 0 ? `<span class="w-3 h-3 rounded-sm inline-block tile-${b.id}"></span>` : ''}${b.label}
+                  </button>`).join('')}
+              </div>
+              <div class="flex items-center gap-2">
+                <button id="m1a-copy" type="button" class="focus-ring text-xs px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] cursor-pointer">Copy Input</button>
+                <button id="m1a-clear" type="button" class="focus-ring text-xs px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] cursor-pointer">Clear</button>
+                <button id="m1a-submit" type="button" class="focus-ring text-xs px-4 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold cursor-pointer">Submit Grid</button>
+              </div>
+            </div>
+          ` : `
+            <div class="mt-4 pt-3 border-t border-[var(--card-border)] flex flex-wrap items-center justify-between gap-3">
+              <div class="text-xs"><span class="font-semibold ${rd.correct ? 'text-[var(--success)]' : 'text-[var(--error)]'}">${rd.correct ? '✓ Exact match!' : '✗ Not quite.'}</span> <span class="text-[var(--muted-foreground)] ml-1">Rule: <strong>${rd.rule.name}</strong> — ${rd.rule.desc}</span></div>
+              <button id="m1a-next" type="button" class="focus-ring text-xs px-4 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold cursor-pointer">${ms.roundIdx + 1 < ms.totalRounds ? 'Next Adaptive Round →' : nextLabelAfter('m1a')}</button>
+            </div>
+          `}
+        </div>
+      </section>`;
+  }
+
+  function bindM1A() {
+    const rd = state.m1aState.round;
+    document.getElementById('m1a-extra')?.addEventListener('click', () => { rd.shownExamples = 3; render(); });
+    document.querySelectorAll('.m1a-brush').forEach(b => b.addEventListener('click', () => { rd.selectedColor = Number(b.dataset.brush); render(); }));
+    document.querySelectorAll('.m1a-cell').forEach(cell => cell.addEventListener('click', () => {
+      const r = Number(cell.dataset.r), c = Number(cell.dataset.c);
+      rd.userGrid[r][c] = rd.userGrid[r][c] === rd.selectedColor ? 0 : rd.selectedColor;
+      render();
+    }));
+    document.getElementById('m1a-copy')?.addEventListener('click', () => { rd.userGrid = cloneGrid(rd.test.inp); render(); });
+    document.getElementById('m1a-clear')?.addEventListener('click', () => { rd.userGrid = makeEmptyGrid(5); render(); });
+    document.getElementById('m1a-submit')?.addEventListener('click', () => {
+      rd.submitted = true; rd.correct = gridsEqual(rd.userGrid, rd.test.out);
+      state.telemetry.m1a.rounds.push({ rule: rd.rule.name, tier: rd.rule.tier, examplesUsed: rd.shownExamples, correct: rd.correct, ms: Date.now() - rd.startedAt });
+      render();
+    });
+    document.getElementById('m1a-next')?.addEventListener('click', advanceM1A);
+  }
+
+  // =========================================================================
+  // MODULE 1B: SILENT RULE SHIFT
+  // =========================================================================
+  const SHAPE_SVGS = [
+    c => `<svg viewBox="0 0 24 24" class="w-5 h-5" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="${c}"/></svg>`,
+    c => `<svg viewBox="0 0 24 24" class="w-5 h-5" aria-hidden="true"><polygon points="12,3 22,20 2,20" fill="${c}"/></svg>`,
+    c => `<svg viewBox="0 0 24 24" class="w-5 h-5" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2" fill="${c}"/></svg>`,
+    c => `<svg viewBox="0 0 24 24" class="w-5 h-5" aria-hidden="true"><polygon points="12,2 22,12 12,22 2,12" fill="${c}"/></svg>`,
+  ];
+  const CHART_COLORS = ['var(--chart-1)', 'var(--chart-2)', 'var(--chart-3)', 'var(--chart-4)'];
+  function renderGlyphSet(sIdx, cIdx, count) {
+    return `<div class="flex flex-wrap items-center justify-center gap-1.5 min-h-[44px]">${Array.from({ length: count }, () => SHAPE_SVGS[sIdx](CHART_COLORS[cIdx])).join('')}</div>`;
+  }
+  function nextUnambiguousCard(rng, prev) {
+    for (let i = 0; i < 40; i++) {
+      const p = shuffle([0, 1, 2, 3], rng);
+      const card = { shape: p[0], color: p[1], count: p[2] };
+      if (!prev || card.shape !== prev.shape || card.color !== prev.color) return card;
+    }
+    return { shape: 0, color: 1, count: 2 };
+  }
+  function initM1B() {
+    const rng = state.rng;
+    state.m1bState = {
+      ruleOrder: shuffle(['shape', 'color', 'count'], rng), phaseIdx: 0, streak: 0, streakTarget: 4, trialNum: 0, maxTrials: 32,
+      phaseTrials: [0, 0, 0], hadErrorAfterShift: false, prevRule: null, lastFeedback: null, done: false,
+      shapeOrder: shuffle([0, 1, 2, 3], rng), colorOrder: shuffle([0, 1, 2, 3], rng), countOrder: shuffle([1, 2, 3, 4], rng),
+      card: nextUnambiguousCard(rng, null),
+    };
+  }
+  function handleM1BChoice(binIdx) {
+    const s = state.m1bState;
+    if (s.done) return;
+    const activeRule = s.ruleOrder[s.phaseIdx];
+    const correct = binIdx === s.card[activeRule];
+    s.trialNum++; s.phaseTrials[s.phaseIdx]++; state.telemetry.m1b.totalTrials = s.trialNum;
+    if (correct) {
+      s.streak++; s.lastFeedback = { ok: true, msg: 'Match accepted' };
+      if (s.streak >= s.streakTarget) {
+        state.telemetry.m1b.phases.push({ rule: activeRule, trials: s.phaseTrials[s.phaseIdx], completed: true });
+        s.prevRule = activeRule; s.phaseIdx++; s.streak = 0; s.hadErrorAfterShift = false;
+        if (s.phaseIdx >= 3) { finishM1B(); return; }
+      }
+    } else {
+      s.streak = 0; s.lastFeedback = { ok: false, msg: 'Incorrect bin' };
+      if (s.prevRule && binIdx === s.card[s.prevRule]) {
+        if (s.hadErrorAfterShift) state.telemetry.m1b.perseverativeErrors++;
+        else s.hadErrorAfterShift = true;
+      } else {
+        if (s.prevRule) s.hadErrorAfterShift = true;
+        state.telemetry.m1b.nonPerseverativeErrors++;
+      }
+    }
+    if (s.trialNum >= s.maxTrials && !s.done) {
+      state.telemetry.m1b.phases.push({ rule: activeRule, trials: s.phaseTrials[s.phaseIdx], completed: false });
+      finishM1B(); return;
+    }
+    s.card = nextUnambiguousCard(state.rng, s.card);
+    render();
+  }
+  function finishM1B() {
+    const s = state.m1bState; s.done = true;
+    const doneP = state.telemetry.m1b.phases.filter(p => p.completed).length;
+    const score = (doneP / 3) * 100 - state.telemetry.m1b.perseverativeErrors * 10 - Math.max(0, s.trialNum - 16) * 2.5;
+    state.telemetry.m1b.score = Math.max(10, Math.min(100, Math.round(score)));
+    render();
+  }
+  function renderM1B() {
+    const s = state.m1bState;
+    return `
+      <section class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-5 space-y-5">
+        <div class="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-[var(--card-border)]">
+          <div>
+            <span class="text-xs font-semibold uppercase tracking-wider text-[var(--primary)]">Module 2 · Adaptive Flexibility</span>
+            <h2 class="text-lg font-semibold mt-0.5">The Shifting Sorter</h2>
+            <p class="text-xs text-[var(--muted-foreground)] mt-1">Sort each card into one of the 4 bins using a hidden attribute rule. The rule shifts silently mid-stream.</p>
+          </div>
+          <div class="text-xs font-mono px-2.5 py-1 rounded-lg bg-[var(--content)] border border-[var(--border)]">Trial ${s.trialNum} / ${s.maxTrials}</div>
+        </div>
+        ${!s.done ? `
+          <div class="flex flex-col items-center gap-4 py-2">
+            <div class="h-7 flex items-center">${s.lastFeedback ? `<span class="text-xs font-semibold px-3 py-1 rounded-full border ${s.lastFeedback.ok ? 'tint-success' : 'tint-error'}">${s.lastFeedback.ok ? '✓ ' : '✗ '}${s.lastFeedback.msg}</span>` : `<span class="text-xs text-[var(--muted-foreground)]">Choose a bin to start probing the rule.</span>`}</div>
+            <div class="w-48 bg-[var(--content)] border-2 card-highlight rounded-xl p-4 flex flex-col items-center gap-2">
+              <span class="text-xs font-medium text-[var(--muted-foreground)] uppercase">Incoming Card</span>
+              ${renderGlyphSet(s.shapeOrder[s.card.shape], s.colorOrder[s.card.color], s.countOrder[s.card.count])}
+            </div>
+            <div class="w-full grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
+              ${[0,1,2,3].map(i => `
+                <button type="button" data-bin="${i}" class="m1b-bin focus-ring bg-[var(--content)] hover:border-[var(--primary)] border border-[var(--border)] rounded-xl p-3.5 flex flex-col items-center gap-2 cursor-pointer">
+                  <span class="text-xs font-mono text-[var(--muted-foreground)]">Bin ${i + 1}</span>
+                  ${renderGlyphSet(s.shapeOrder[i], s.colorOrder[i], s.countOrder[i])}
+                </button>`).join('')}
+            </div>
+          </div>
+        ` : `
+          <div class="bg-[var(--content)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+            <div class="text-sm font-semibold text-[var(--success)]">✓ Sorting Complete</div>
+            <p class="text-xs text-[var(--muted-foreground)]">Rule sequence: <strong>${s.ruleOrder.map(r => r.toUpperCase()).join(' → ')}</strong>. Completed <strong>${state.telemetry.m1b.phases.filter(p => p.completed).length}/3</strong> phases in <strong>${s.trialNum}</strong> trials with <strong>${state.telemetry.m1b.perseverativeErrors}</strong> perseverative errors.</p>
+            <button id="m1b-next" type="button" class="focus-ring text-xs px-4 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold cursor-pointer">${nextLabelAfter('m1b')}</button>
+          </div>
+        `}
+      </section>`;
+  }
+  function bindM1B() {
+    document.querySelectorAll('.m1b-bin').forEach(b => b.addEventListener('click', () => handleM1BChoice(Number(b.dataset.bin))));
+    document.getElementById('m1b-next')?.addEventListener('click', () => setStage(nextStageAfter('m1b')));
+  }
+
+  // =========================================================================
+  // MODULE 2: BLACK-BOX SYNTHESIZER
+  // =========================================================================
+  const SWITCH_NAMES = ['A', 'B', 'C', 'D'];
+  function buildHypothesisSpace() {
+    const hyps = [];
+    for (let i = 0; i < 4; i++) for (let j = i + 1; j < 4; j++) {
+      const A = SWITCH_NAMES[i], B = SWITCH_NAMES[j];
+      hyps.push({ id: `AND_${i}_${j}`, label: `BOTH ${A} and ${B} are ON`, eval: v => v[i] && v[j] });
+      hyps.push({ id: `OR_${i}_${j}`,  label: `EITHER ${A} or ${B} is ON`, eval: v => v[i] || v[j] });
+      hyps.push({ id: `XOR_${i}_${j}`, label: `EXACTLY ONE of ${A} or ${B} is ON`, eval: v => v[i] !== v[j] });
+    }
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) if (i !== j) {
+      hyps.push({ id: `BLK_${i}_${j}`, label: `${SWITCH_NAMES[i]} is ON while ${SWITCH_NAMES[j]} is OFF`, eval: v => v[i] && !v[j] });
+    }
+    return hyps;
+  }
+  const ALL_16_INPUTS = Array.from({ length: 16 }, (_, m) => [Boolean(m & 8), Boolean(m & 4), Boolean(m & 2), Boolean(m & 1)]);
+  function expectedInfoGain(vec, hyps) {
+    if (hyps.length <= 1) return 0;
+    const ones = hyps.filter(h => h.eval(vec)).length;
+    const p1 = ones / hyps.length, p0 = 1 - p1;
+    let H = 0;
+    if (p1 > 0) H -= p1 * Math.log2(p1);
+    if (p0 > 0) H -= p0 * Math.log2(p0);
+    return H;
+  }
+  function initM2() {
+    const hyps = buildHypothesisSpace();
+    const secret = hyps[Math.floor(state.rng() * hyps.length)];
+    state.telemetry.m2.secret = secret.label;
+    state.m2State = { hyps, consistent: hyps.slice(), secret, switches: [false,false,false,false], experiments: [], maxExperiments: 12, phase: 'explore', testCases: [], answers: {} };
+  }
+  function runM2Experiment() {
+    const s = state.m2State;
+    if (s.phase !== 'explore' || s.experiments.length >= s.maxExperiments) return;
+    const vec = s.switches.slice(), key = vec.map(b => b ? '1' : '0').join('');
+    const maxH = Math.max(...ALL_16_INPUTS.map(v => expectedInfoGain(v, s.consistent)));
+    const userH = expectedInfoGain(vec, s.consistent);
+    const output = s.secret.eval(vec);
+    const newC = s.consistent.filter(h => h.eval(vec) === output);
+    const redundant = s.experiments.some(e => e.key === key) || maxH === 0 || userH === 0;
+    if (redundant) { state.telemetry.m2.redundantCount++; state.telemetry.m2.infoGainRatios.push(0); }
+    else state.telemetry.m2.infoGainRatios.push(userH / maxH);
+    s.experiments.push({ key, vec, output, redundant });
+    s.consistent = newC; state.telemetry.m2.experiments = s.experiments;
+    if (s.experiments.length >= s.maxExperiments) startM2Predict(); else render();
+  }
+  function startM2Predict() {
+    const s = state.m2State; s.phase = 'predict'; state.telemetry.m2.remainingAtTest = s.consistent.length;
+    const tested = new Set(s.experiments.map(e => e.key));
+    const unseen = ALL_16_INPUTS.filter(v => !tested.has(v.map(b => b ? '1' : '0').join('')));
+    const und = [], dOn = [], dOff = [];
+    for (const vec of shuffle(unseen, state.rng)) {
+      const outs = new Set(s.consistent.map(h => h.eval(vec)));
+      const t = s.secret.eval(vec);
+      if (outs.size > 1) und.push({ vec, trueOut: t, determined: false });
+      else if (t) dOn.push({ vec, trueOut: t, determined: true });
+      else dOff.push({ vec, trueOut: t, determined: true });
+    }
+    const picked = [];
+    while (picked.length < 2 && und.length) picked.push(und.shift());
+    while (picked.length < 4 && (dOn.length || dOff.length)) {
+      if (dOn.length && picked.length < 4) picked.push(dOn.shift());
+      if (dOff.length && picked.length < 4) picked.push(dOff.shift());
+    }
+    while (picked.length < 4 && und.length) picked.push(und.shift());
+    s.testCases = shuffle(picked, state.rng); s.answers = {}; render();
+  }
+  function submitM2Predictions() {
+    const s = state.m2State;
+    let ptsSum = 0;
+    s.results = s.testCases.map((tc, i) => {
+      const ans = s.answers[i];
+      let pts = 0, verdict = '';
+      if (tc.determined) {
+        const exp = tc.trueOut ? 'on' : 'off';
+        if (ans === exp) { pts = 1; verdict = 'Correctly deduced'; }
+        else if (ans === 'uncertain') { pts = 0.25; verdict = 'Underconfident (was deducible)'; }
+        else { pts = 0; verdict = 'Incorrect deduction'; }
+      } else {
+        if (ans === 'uncertain') { pts = 0.9; verdict = 'Epistemic restraint (undetermined)'; }
+        else { const ok = (ans === 'on') === tc.trueOut; pts = ok ? 0.35 : 0; verdict = ok ? 'Lucky guess (unproven)' : 'Overconfident guess'; }
+      }
+      ptsSum += pts; return { ...tc, ans, pts, verdict };
+    });
+    state.telemetry.m2.predictions = s.results;
+    const ratios = state.telemetry.m2.infoGainRatios;
+    const avgIG = ratios.length ? ratios.reduce((a,b)=>a+b,0) / ratios.length : 0;
+    const sEff = s.consistent.length === 1 ? Math.max(0.4, Math.min(1, 7 / Math.max(5, s.experiments.length))) : Math.max(0.2, 1 - Math.log2(s.consistent.length) / Math.log2(30));
+    state.telemetry.m2.score = Math.max(5, Math.min(100, Math.round(((ptsSum / s.testCases.length) * 0.55 + avgIG * 0.30 + sEff * 0.15) * 100)));
+    s.phase = 'review'; render();
+  }
+  function renderSwitchPills(vec) {
+    return `<div class="flex items-center gap-1">${vec.map((on, i) => `<span class="font-mono text-xs px-1.5 py-0.5 rounded border ${on ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-[var(--primary)] font-semibold' : 'bg-[var(--card)] text-[var(--muted-foreground)] border-[var(--border)]'}">${SWITCH_NAMES[i]}:${on ? '1' : '0'}</span>`).join('')}</div>`;
+  }
+  function renderM2() {
+    const s = state.m2State, last = s.experiments[s.experiments.length - 1];
+    const allAns = s.testCases.length > 0 && s.testCases.every((_, i) => s.answers[i] !== undefined);
+    return `
+      <section class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-5 space-y-5">
+        <div class="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-[var(--card-border)]">
+          <div>
+            <span class="text-xs font-semibold uppercase tracking-wider text-[var(--primary)]">Module 3 · Active Hypothesis Testing</span>
+            <h2 class="text-lg font-semibold mt-0.5">The Black-Box Synthesizer</h2>
+            <p class="text-xs text-[var(--muted-foreground)] mt-1">2 switches control the output using BOTH, EITHER, EXACTLY ONE, or X-without-Y; the other 2 are decoys.</p>
+          </div>
+          <div class="text-xs font-mono px-2.5 py-1 rounded-lg bg-[var(--content)] border border-[var(--border)]">Tests: ${s.experiments.length} / ${s.maxExperiments}</div>
+        </div>
+        ${s.phase === 'explore' ? `
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="bg-[var(--content)] border border-[var(--border)] rounded-xl p-4 space-y-4">
+              <div class="grid grid-cols-4 gap-2">
+                ${SWITCH_NAMES.map((n, i) => `<button type="button" data-sw="${i}" class="m2-sw focus-ring py-3 rounded-xl border flex flex-col items-center cursor-pointer ${s.switches[i] ? 'tint-primary font-semibold' : 'bg-[var(--card)] border-[var(--border)] text-[var(--muted-foreground)]'}"><span class="text-sm font-bold">${n}</span><span class="text-xs font-mono">${s.switches[i] ? 'ON' : 'OFF'}</span></button>`).join('')}
+              </div>
+              <div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--card)] flex items-center justify-between text-xs">
+                <span class="text-[var(--muted-foreground)]">Last Output:</span>
+                ${last ? `<span class="font-semibold px-2.5 py-0.5 rounded-full border ${last.output ? 'tint-success' : 'bg-[var(--content)] border-[var(--border)] text-[var(--muted-foreground)]'}">${last.output ? '● ON' : '○ OFF'}</span>` : `<span class="text-[var(--muted-foreground)]">None yet</span>`}
+              </div>
+              <div class="flex gap-2">
+                <button id="m2-run" type="button" class="focus-ring flex-1 text-xs px-4 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold cursor-pointer">Run Experiment</button>
+                <button id="m2-ready" type="button" ${s.experiments.length === 0 ? 'disabled' : ''} class="focus-ring text-xs px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--card)] cursor-pointer disabled:opacity-40">Test Theory →</button>
+              </div>
+            </div>
+            <div class="bg-[var(--content)] border border-[var(--border)] rounded-xl p-4 space-y-2">
+              <div class="text-xs font-semibold uppercase text-[var(--muted-foreground)]">Lab Notebook</div>
+              <div class="space-y-1.5 max-h-52 overflow-y-auto">
+                ${s.experiments.length ? s.experiments.map((e, i) => `<div class="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-[var(--card)] border border-[var(--border)] text-xs"><span class="font-mono text-[var(--muted-foreground)]">#${i+1}</span>${renderSwitchPills(e.vec)}<span class="font-semibold ${e.output ? 'text-[var(--success)]' : 'text-[var(--muted-foreground)]'}">${e.output ? 'ON' : 'OFF'}</span></div>`).join('') : `<div class="text-xs text-[var(--muted-foreground)] py-6 text-center">No tests run yet.</div>`}
+              </div>
+            </div>
+          </div>
+        ` : s.phase === 'predict' ? `
+          <div class="space-y-3">
+            <div class="flex flex-wrap gap-1.5">${s.experiments.map((e,i) => `<span class="text-xs px-2 py-1 rounded bg-[var(--content)] border border-[var(--border)] font-mono">#${i+1} ${e.vec.map((b,j)=>b?SWITCH_NAMES[j]:'·').join('')}→${e.output?'ON':'OFF'}</span>`).join('')}</div>
+            ${s.testCases.map((tc, i) => `
+              <div class="bg-[var(--content)] border border-[var(--border)] rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2"><span class="text-xs font-mono text-[var(--muted-foreground)]">Case ${i+1}</span>${renderSwitchPills(tc.vec)}</div>
+                <div class="flex gap-1.5">${[{v:'on',l:'ON'},{v:'off',l:'OFF'},{v:'uncertain',l:'Cannot Tell Yet'}].map(o => `<button type="button" data-case="${i}" data-val="${o.v}" class="m2-ans focus-ring text-xs px-2.5 py-1.5 rounded-lg border cursor-pointer ${s.answers[i]===o.v ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-[var(--primary)] font-semibold' : 'bg-[var(--card)] border-[var(--border)]'}">${o.l}</button>`).join('')}</div>
+              </div>`).join('')}
+            <div class="flex justify-end"><button id="m2-submit" type="button" ${!allAns ? 'disabled' : ''} class="focus-ring text-xs px-4 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold cursor-pointer disabled:opacity-40">Lock In Predictions</button></div>
+          </div>
+        ` : `
+          <div class="bg-[var(--content)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+            <div class="text-sm font-semibold text-[var(--primary)]">Secret Rule: ${s.secret.label}</div>
+            <p class="text-xs text-[var(--muted-foreground)]">${s.experiments.length} experiments narrowed 30 hypotheses to <strong>${state.telemetry.m2.remainingAtTest}</strong> (${state.telemetry.m2.redundantCount} redundant).</p>
+            <div class="space-y-1.5">${s.results.map((r,i) => `<div class="text-xs flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-[var(--card)] border border-[var(--border)]"><div class="flex items-center gap-2"><span>Case ${i+1}</span>${renderSwitchPills(r.vec)}<span>True: <strong>${r.trueOut?'ON':'OFF'}</strong></span></div><span class="${r.pts>=0.85?'text-[var(--success)]':r.pts>0?'text-[var(--warning)]':'text-[var(--error)]'} font-medium">${r.verdict}</span></div>`).join('')}</div>
+            <button id="m2-next" type="button" class="focus-ring text-xs px-4 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold cursor-pointer">${nextLabelAfter('m2')}</button>
+          </div>
+        `}
+      </section>`;
+  }
+  function bindM2() {
+    const s = state.m2State;
+    document.querySelectorAll('.m2-sw').forEach(b => b.addEventListener('click', () => { const i = Number(b.dataset.sw); s.switches[i] = !s.switches[i]; render(); }));
+    document.getElementById('m2-run')?.addEventListener('click', runM2Experiment);
+    document.getElementById('m2-ready')?.addEventListener('click', startM2Predict);
+    document.querySelectorAll('.m2-ans').forEach(b => b.addEventListener('click', () => { s.answers[Number(b.dataset.case)] = b.dataset.val; render(); }));
+    document.getElementById('m2-submit')?.addEventListener('click', submitM2Predictions);
+    document.getElementById('m2-next')?.addEventListener('click', () => setStage(nextStageAfter('m2')));
+  }
+
+  // =========================================================================
+  // MODULE 3: SLIDING PROBE LOCKBOX
+  // =========================================================================
+  const SLIDE_DIRS = { up: [-1, 0], down: [1, 0], left: [0, -1], right: [0, 1] };
+  function slidePos(walls, n, r, c, dr, dc) {
+    let nr = r, nc = c;
+    while (true) {
+      const tr = nr + dr, tc = nc + dc;
+      if (tr < 0 || tr >= n || tc < 0 || tc >= n || walls[tr][tc]) break;
+      nr = tr; nc = tc;
+    }
+    return [nr, nc];
+  }
+  function bfsSlide(walls, n, sr, sc) {
+    const dist = Array.from({ length: n }, () => Array(n).fill(-1));
+    const parent = Array.from({ length: n }, () => Array(n).fill(null));
+    dist[sr][sc] = 0; const q = [[sr, sc]];
+    while (q.length) {
+      const [r, c] = q.shift();
+      for (const [dName, [dr, dc]] of Object.entries(SLIDE_DIRS)) {
+        const [nr, nc] = slidePos(walls, n, r, c, dr, dc);
+        if (dist[nr][nc] === -1) { dist[nr][nc] = dist[r][c] + 1; parent[nr][nc] = { r, c, dir: dName }; q.push([nr, nc]); }
+      }
+    }
+    return { dist, parent };
+  }
+  function generateSlidePuzzle(n, minM, maxM, rng) {
+    let fb = null;
+    for (let a = 0; a < 450; a++) {
+      const walls = Array.from({ length: n }, () => Array(n).fill(false));
+      const wc = Math.round(n * n * (0.20 + rng() * 0.06));
+      let placed = 0;
+      while (placed < wc) { const r = randInt(0, n - 1, rng), c = randInt(0, n - 1, rng); if (!walls[r][c]) { walls[r][c] = true; placed++; } }
+      const free = [];
+      for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (!walls[r][c]) free.push([r, c]);
+      if (free.length < 10) continue;
+      const [sr, sc] = free[randInt(0, free.length - 1, rng)];
+      const { dist, parent } = bfsSlide(walls, n, sr, sc);
+      const cands = [];
+      for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+        if (dist[r][c] >= minM && dist[r][c] <= maxM) {
+          let cr = r, cc = c, inner = 0;
+          while (parent[cr][cc]) { if (cr > 0 && cr < n - 1 && cc > 0 && cc < n - 1) inner++; const p = parent[cr][cc]; cr = p.r; cc = p.c; }
+          if (inner >= 2) cands.push({ gr: r, gc: c, opt: dist[r][c] });
+          else if (!fb || dist[r][c] > fb.opt) fb = { n, walls, sr, sc, gr: r, gc: c, opt: dist[r][c] };
+        }
+      }
+      if (cands.length) { const pk = cands[randInt(0, cands.length - 1, rng)]; return { n, walls, sr, sc, gr: pk.gr, gc: pk.gc, opt: pk.opt }; }
+    }
+    if (fb) return fb;
+    const walls = Array.from({ length: 6 }, () => Array(6).fill(false));
+    [[0,3],[1,1],[2,4],[3,2],[4,5],[5,0],[4,1]].forEach(([r,c]) => walls[r][c] = true);
+    const { dist } = bfsSlide(walls, 6, 0, 0);
+    return { n: 6, walls, sr: 0, sc: 0, gr: 2, gc: 3, opt: Math.max(3, dist[2][3]) };
+  }
+  function initM3() {
+    const p1 = generateSlidePuzzle(6, 5, 6, state.rng), p2 = generateSlidePuzzle(7, 7, 9, state.rng);
+    state.m3State = { puzzles: [p1, p2], roundIdx: 0, pos: [p1.sr, p1.sc], history: [[p1.sr, p1.sc]], totalMovesThisRound: 0, resets: 0, solved: false, skipped: false, startedAt: Date.now() };
+  }
+  function moveProbe(dirName) {
+    const s = state.m3State; if (s.solved || s.skipped) return;
+    const pz = s.puzzles[s.roundIdx]; const [dr, dc] = SLIDE_DIRS[dirName];
+    const [nr, nc] = slidePos(pz.walls, pz.n, s.pos[0], s.pos[1], dr, dc);
+    if (nr === s.pos[0] && nc === s.pos[1]) return;
+    s.pos = [nr, nc]; s.history.push([nr, nc]); s.totalMovesThisRound++;
+    if (nr === pz.gr && nc === pz.gc) {
+      s.solved = true;
+      state.telemetry.m3.rounds.push({ gridSize: pz.n, optimal: pz.opt, finalPathMoves: s.history.length - 1, totalMovesAttempted: s.totalMovesThisRound, resets: s.resets, solved: true });
+    }
+    render();
+  }
+  function advanceM3() {
+    const s = state.m3State;
+    if (s.roundIdx + 1 >= s.puzzles.length) {
+      const rds = state.telemetry.m3.rounds;
+      const sum = rds.reduce((acc, r) => {
+        if (!r.solved) return acc + 15;
+        const pe = Math.min(1, r.optimal / Math.max(r.optimal, r.finalPathMoves));
+        const te = Math.min(1, (r.optimal + 2) / Math.max(r.optimal + 2, r.totalMovesAttempted));
+        return acc + (pe * 0.65 + te * 0.35) * 100;
+      }, 0);
+      state.telemetry.m3.score = Math.round(sum / Math.max(1, rds.length));
+      setStage(nextStageAfter('m3')); return;
+    }
+    s.roundIdx++; const np = s.puzzles[s.roundIdx];
+    s.pos = [np.sr, np.sc]; s.history = [[np.sr, np.sc]]; s.totalMovesThisRound = 0; s.resets = 0; s.solved = false; s.skipped = false;
+    render();
+  }
+  function renderM3() {
+    const s = state.m3State, pz = s.puzzles[s.roundIdx], cellPx = pz.n === 6 ? 42 : 36, curM = s.history.length - 1;
+    const cells = [];
+    for (let r = 0; r < pz.n; r++) for (let c = 0; c < pz.n; c++) {
+      const isW = pz.walls[r][c], isP = s.pos[0] === r && s.pos[1] === c, isG = pz.gr === r && pz.gc === c, vis = s.history.some(([hr, hc]) => hr === r && hc === c);
+      let bg = 'bg-[var(--card)]', inner = '';
+      if (isW) { bg = 'wall-cell'; inner = `<div class="w-3/5 h-3/5 rounded-sm wall-inner"></div>`; }
+      else if (isP && isG) { bg = 'tint-success'; inner = `<div class="w-5 h-5 rounded-full bg-[var(--success)]"></div>`; }
+      else if (isP) { bg = 'tint-primary'; inner = `<div class="w-5 h-5 rounded-full bg-[var(--primary)] pulse-ring"></div>`; }
+      else if (isG) { bg = 'tint-success border-dashed'; inner = `<div class="w-3.5 h-3.5 rotate-45 border-2 border-[var(--success)]"></div>`; }
+      else if (vis) { inner = `<div class="w-1.5 h-1.5 rounded-full probe-trail"></div>`; }
+      cells.push(`<div class="rounded-md border border-[var(--border)] flex items-center justify-center ${bg}" style="width:${cellPx}px;height:${cellPx}px;">${inner}</div>`);
+    }
+    return `
+      <section class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-5 space-y-5">
+        <div class="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-[var(--card-border)]">
+          <div>
+            <span class="text-xs font-semibold uppercase tracking-wider text-[var(--primary)]">Module 4 · Multi-Step Planning</span>
+            <h2 class="text-lg font-semibold mt-0.5">Sliding Probe Lockbox — Board ${s.roundIdx + 1} of ${s.puzzles.length}</h2>
+            <p class="text-xs text-[var(--muted-foreground)] mt-1">Slide the blue probe until it hits an obstacle or wall. Stop directly on the green diamond (Arrows / WASD).</p>
+          </div>
+          <div class="flex gap-2 text-xs font-mono"><span class="px-2.5 py-1 rounded-lg bg-[var(--content)] border border-[var(--border)]">Moves: ${curM}</span><span class="px-2.5 py-1 rounded-lg bg-[var(--content)] border border-[var(--border)] text-[var(--muted-foreground)]">Par: ${pz.opt}</span></div>
+        </div>
+        <div class="flex flex-col md:flex-row items-center justify-center gap-8">
+          <div class="inline-grid gap-1 p-2 rounded-xl bg-[var(--content)] border border-[var(--border)]" style="grid-template-columns:repeat(${pz.n}, ${cellPx}px);">${cells.join('')}</div>
+          <div class="flex flex-col items-center gap-3 min-w-[200px]">
+            ${!s.solved && !s.skipped ? `
+              <div class="grid grid-cols-3 gap-1.5 w-36">
+                <div></div><button type="button" data-dir="up" class="m3-dir focus-ring h-11 rounded-lg bg-[var(--content)] border border-[var(--border)] font-bold cursor-pointer">↑</button><div></div>
+                <button type="button" data-dir="left" class="m3-dir focus-ring h-11 rounded-lg bg-[var(--content)] border border-[var(--border)] font-bold cursor-pointer">←</button>
+                <button type="button" data-dir="down" class="m3-dir focus-ring h-11 rounded-lg bg-[var(--content)] border border-[var(--border)] font-bold cursor-pointer">↓</button>
+                <button type="button" data-dir="right" class="m3-dir focus-ring h-11 rounded-lg bg-[var(--content)] border border-[var(--border)] font-bold cursor-pointer">→</button>
+              </div>
+              <div class="flex gap-2">
+                <button id="m3-undo" type="button" ${s.history.length <= 1 ? 'disabled' : ''} class="focus-ring text-xs px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--content)] cursor-pointer disabled:opacity-40">Undo</button>
+                <button id="m3-reset" type="button" class="focus-ring text-xs px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--content)] cursor-pointer">Reset</button>
+                <button id="m3-skip" type="button" class="focus-ring text-xs px-3 py-1.5 rounded-lg border border-[var(--border)] text-[var(--muted-foreground)] cursor-pointer">Skip</button>
+              </div>
+            ` : `
+              <div class="bg-[var(--content)] border border-[var(--border)] rounded-xl p-4 text-center space-y-3 max-w-[230px]">
+                <div class="text-sm font-semibold ${s.solved ? 'text-[var(--success)]' : 'text-[var(--warning)]'}">${s.solved ? '✓ Target Reached!' : 'Board Skipped'}</div>
+                <p class="text-xs text-[var(--muted-foreground)]">${s.solved ? `Path: <strong>${curM}</strong> moves (par <strong>${pz.opt}</strong>).` : `Optimal par was <strong>${pz.opt}</strong>.`}</p>
+                <button id="m3-next" type="button" class="focus-ring w-full text-xs px-4 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold cursor-pointer">${s.roundIdx + 1 < s.puzzles.length ? 'Next Board (7×7) →' : nextLabelAfter('m3')}</button>
+              </div>
+            `}
+          </div>
+        </div>
+      </section>`;
+  }
+  function bindM3() {
+    const s = state.m3State, pz = s.puzzles[s.roundIdx];
+    document.querySelectorAll('.m3-dir').forEach(b => b.addEventListener('click', () => moveProbe(b.dataset.dir)));
+    document.getElementById('m3-undo')?.addEventListener('click', () => { if (s.history.length > 1) { s.history.pop(); s.pos = s.history[s.history.length - 1].slice(); render(); } });
+    document.getElementById('m3-reset')?.addEventListener('click', () => { s.pos = [pz.sr, pz.sc]; s.history = [[pz.sr, pz.sc]]; s.resets++; render(); });
+    document.getElementById('m3-skip')?.addEventListener('click', () => { s.skipped = true; state.telemetry.m3.rounds.push({ gridSize: pz.n, optimal: pz.opt, finalPathMoves: 0, totalMovesAttempted: s.totalMovesThisRound, resets: s.resets, solved: false }); render(); });
+    document.getElementById('m3-next')?.addEventListener('click', advanceM3);
+    activeKeyHandler = e => {
+      if (state.stage !== 'm3' || s.solved || s.skipped) return;
+      const m = { ArrowUp:'up', w:'up', W:'up', ArrowDown:'down', s:'down', S:'down', ArrowLeft:'left', a:'left', A:'left', ArrowRight:'right', d:'right', D:'right' };
+      if (m[e.key]) { e.preventDefault(); moveProbe(m[e.key]); }
+    };
+    window.addEventListener('keydown', activeKeyHandler);
+  }
+
+  // =========================================================================
+  // MODULE 4: CALIBRATION & EPISTEMIC HUMILITY
+  // =========================================================================
+  function generateCalibrationItems(rng) {
+    const [t0, t1, t2, t3] = shuffle(['Kora','Vex','Luma','Taro','Nexo','Sola','Ryn','Opal'], rng);
+    const [s0, s1] = shuffle(['Glints','Orbs','Prisms','Nodes','Shards'], rng);
+    const templates = [
+      {
+        det: { premise: `<strong>${t0}</strong> > <strong>${t1}</strong>, <strong>${t1}</strong> > <strong>${t2}</strong>, and <strong>${t2}</strong> > <strong>${t3}</strong> in weight.`, question: `Is <strong>${t0}</strong> definitely heavier than <strong>${t2}</strong>?`, answer: 'yes', explanation: `Transitivity guarantees ${t0} > ${t1} > ${t2}.` },
+        und: { premise: `<strong>${t0}</strong> > <strong>${t1}</strong>, <strong>${t0}</strong> > <strong>${t2}</strong>, and <strong>${t2}</strong> > <strong>${t3}</strong> in weight.`, question: `Is <strong>${t1}</strong> definitely heavier than <strong>${t3}</strong>?`, answer: 'insufficient', explanation: `${t1} is never compared to ${t2} or ${t3}.` }
+      },
+      {
+        det: { premise: `Whenever a relay emits a <strong>Cyan</strong> pulse, its lock turns <strong>Sealed</strong>. Relay #7 is currently <strong>Open</strong>.`, question: `Did Relay #7 emit a Cyan pulse?`, answer: 'no', explanation: `Contrapositive: an Open lock rules out a Cyan pulse.` },
+        und: { premise: `Whenever a relay emits a <strong>Cyan</strong> pulse, its lock turns <strong>Sealed</strong>. Relay #4 is currently <strong>Sealed</strong>.`, question: `Did Relay #4 emit a Cyan pulse?`, answer: 'insufficient', explanation: `Other causes might also seal the lock.` }
+      },
+      {
+        det: { premise: `Every <strong>${s0}</strong> is one of the <strong>${s1}</strong>. None of the <strong>${s1}</strong> are <strong>Hollow</strong>.`, question: `Could a <strong>${s0}</strong> be <strong>Hollow</strong>?`, answer: 'no', explanation: `All ${s0} belong to ${s1}, and zero ${s1} are Hollow.` },
+        und: { premise: `Every <strong>${s0}</strong> is one of the <strong>${s1}</strong>. At least some <strong>${s1}</strong> are <strong>Hollow</strong>.`, question: `Must at least some <strong>${s0}</strong> be <strong>Hollow</strong>?`, answer: 'insufficient', explanation: `The Hollow ${s1} could lie entirely outside ${s0}.` }
+      },
+      {
+        det: { premise: `A box holds <strong>10</strong> tokens (Gold or Silver). You draw <strong>6</strong> without replacement and all 6 are Gold.`, question: `Did the box start with strictly more Gold than Silver tokens?`, answer: 'yes', explanation: `At least 6 of 10 are Gold, leaving at most 4 Silver.` },
+        und: { premise: `A box holds <strong>10</strong> tokens (at least 1 each of Gold and Silver). You draw <strong>3</strong> without replacement and all 3 are Gold.`, question: `Did the box start with strictly more Gold than Silver tokens?`, answer: 'insufficient', explanation: `3 Gold drawn fits both 3G/7S and 9G/1S.` }
+      },
+      {
+        det: { premise: `On a balance: <strong>2 Circles</strong> balance <strong>1 Square + 1 Triangle</strong>, and <strong>1 Square</strong> balances <strong>1 Triangle</strong>.`, question: `Does <strong>1 Circle</strong> weigh the same as <strong>1 Square</strong>?`, answer: 'yes', explanation: `2 Circles = 2 Squares implies 1 Circle = 1 Square.` },
+        und: { premise: `On a balance: <strong>1 Circle + 1 Square</strong> balances <strong>2 Triangles</strong> (positive weights).`, question: `Does <strong>1 Circle</strong> weigh more than <strong>1 Triangle</strong>?`, answer: 'insufficient', explanation: `Circle could be heavier, lighter, or equal to Triangle.` }
+      },
+      {
+        det: { premise: `Outpost Alpha and Beta launched the <strong>same number of probes</strong> (≥10). Alpha succeeded on <strong>80%</strong>; Beta on <strong>60%</strong>.`, question: `Did Alpha have more total successful probes?`, answer: 'yes', explanation: `With equal positive N, 0.80N > 0.60N.` },
+        und: { premise: `Outpost Alpha had an <strong>80%</strong> probe success rate this year; Beta had a <strong>60%</strong> rate.`, question: `Did Alpha have more total successful probes?`, answer: 'insufficient', explanation: `Sample sizes are missing (e.g., 4/5 vs 60/100).` }
+      }
+    ];
+    const order = shuffle([0,1,2,3,4,5], rng);
+    return shuffle(order.map((tIdx, pos) => ({ ...templates[tIdx][pos < 3 ? 'det' : 'und'], kind: pos < 3 ? 'det' : 'und' })), rng);
+  }
+  function initM4() { state.m4State = { items: generateCalibrationItems(state.rng), idx: 0, selectedAns: null, selectedConf: null, showFeedback: false }; }
+  function renderM4() {
+    const s = state.m4State, item = s.items[s.idx];
+    const last = s.showFeedback ? state.telemetry.m4.items[state.telemetry.m4.items.length - 1] : null;
+    return `
+      <section class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-5 space-y-5">
+        <div class="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-[var(--card-border)]">
+          <div>
+            <span class="text-xs font-semibold uppercase tracking-wider text-[var(--primary)]">Module 5 · Metacognition &amp; Calibration</span>
+            <h2 class="text-lg font-semibold mt-0.5">Epistemic Humility Gauntlet — Item ${s.idx + 1} of ${s.items.length}</h2>
+            <p class="text-xs text-[var(--muted-foreground)] mt-1">Distinguish logically solvable cases from underdetermined traps, and calibrate your confidence.</p>
+          </div>
+          <span class="text-xs font-mono px-2.5 py-1 rounded-lg bg-[var(--content)] border border-[var(--border)]">${s.idx + 1} / ${s.items.length}</span>
+        </div>
+        <div class="bg-[var(--content)] border border-[var(--border)] rounded-xl p-4 space-y-2.5">
+          <p class="text-sm leading-relaxed">${item.premise}</p>
+          <p class="text-sm font-semibold text-[var(--primary)]">${item.question}</p>
+        </div>
+        ${!s.showFeedback ? `
+          <div class="space-y-4">
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              ${[{id:'yes',l:'Definitely Yes'},{id:'no',l:'Definitely No'},{id:'insufficient',l:'Insufficient Information'}].map(o => `<button type="button" data-ans="${o.id}" class="m4-ans focus-ring px-3 py-2.5 rounded-xl border text-xs font-medium cursor-pointer ${s.selectedAns===o.id ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-[var(--primary)] font-semibold' : 'bg-[var(--content)] border-[var(--border)]'}">${o.l}</button>`).join('')}
+            </div>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              ${[{v:0.50,l:'50% · Guess'},{v:0.70,l:'70% · Lean'},{v:0.85,l:'85% · Fairly Sure'},{v:0.98,l:'98% · Certain'}].map(c => `<button type="button" data-conf="${c.v}" class="m4-conf focus-ring px-3 py-2 rounded-xl border text-xs font-medium cursor-pointer ${s.selectedConf===c.v ? 'tint-primary text-[var(--primary)] font-semibold' : 'bg-[var(--content)] border-[var(--border)]'}">${c.l}</button>`).join('')}
+            </div>
+            <div class="flex justify-end"><button id="m4-submit" type="button" ${(!s.selectedAns || !s.selectedConf) ? 'disabled' : ''} class="focus-ring text-xs px-5 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold cursor-pointer disabled:opacity-40">Lock In Answer</button></div>
+          </div>
+        ` : `
+          <div class="bg-[var(--content)] border border-[var(--border)] rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div class="text-xs space-y-1">
+              <div class="font-semibold ${last.correct ? 'text-[var(--success)]' : 'text-[var(--error)]'}">${last.correct ? '✓ Correct' : `✗ Answer: ${item.answer}`} (${Math.round(last.confidence*100)}% conf)</div>
+              <p class="text-[var(--muted-foreground)]">${item.explanation}</p>
+            </div>
+            <button id="m4-next" type="button" class="focus-ring shrink-0 text-xs px-4 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold cursor-pointer">${s.idx + 1 < s.items.length ? 'Next Item →' : nextLabelAfter('m4')}</button>
+          </div>
+        `}
+      </section>`;
+  }
+  function bindM4() {
+    const s = state.m4State;
+    document.querySelectorAll('.m4-ans').forEach(b => b.addEventListener('click', () => { s.selectedAns = b.dataset.ans; render(); }));
+    document.querySelectorAll('.m4-conf').forEach(b => b.addEventListener('click', () => { s.selectedConf = Number(b.dataset.conf); render(); }));
+    document.getElementById('m4-submit')?.addEventListener('click', () => {
+      const it = s.items[s.idx];
+      state.telemetry.m4.items.push({ kind: it.kind, answer: it.answer, userAnswer: s.selectedAns, confidence: s.selectedConf, correct: s.selectedAns === it.answer });
+      s.showFeedback = true; render();
+    });
+    document.getElementById('m4-next')?.addEventListener('click', () => {
+      if (s.idx + 1 >= s.items.length) {
+        const its = state.telemetry.m4.items;
+        const brier = its.reduce((a, i) => a + Math.pow(i.confidence - (i.correct ? 1 : 0), 2), 0) / its.length;
+        const trapAcc = its.filter(i => i.kind === 'und' && i.correct).length / Math.max(1, its.filter(i => i.kind === 'und').length);
+        const detAcc = its.filter(i => i.kind === 'det' && i.correct).length / Math.max(1, its.filter(i => i.kind === 'det').length);
+        state.telemetry.m4.brier = brier;
+        state.telemetry.m4.bias = (its.reduce((a,i)=>a+i.confidence,0)/its.length) - (its.reduce((a,i)=>a+(i.correct?1:0),0)/its.length);
+        state.telemetry.m4.trapAccuracy = trapAcc; state.telemetry.m4.detAccuracy = detAcc;
+        state.telemetry.m4.score = Math.round((Math.max(0, Math.min(1, 1 - brier / 0.45)) * 0.55 + (trapAcc * 0.55 + detAcc * 0.45) * 0.45) * 100);
+        setStage(nextStageAfter('m4')); return;
+      }
+      s.idx++; s.selectedAns = null; s.selectedConf = null; s.showFeedback = false; render();
+    });
+  }
+
+  // =========================================================================
+  // MODULE 6 (NEW): CAUSAL CONFOUNDER LAB (Interventions vs. Correlation)
+  // =========================================================================
+  const CAUSAL_MODELS = [
+    {
+      id: 'x_to_y',
+      label: 'X directly causes Y (Z is independent)',
+      cfAnswer: 'yes',
+      cfExplain: 'Because X directly drives Y, clamping X = LOW forces Y = LOW.',
+      sampleObs(rng) {
+        const x = rng() < 0.5 ? 1 : 0;
+        const y = rng() < 0.9 ? x : 1 - x;
+        const z = rng() < 0.5 ? 1 : 0;
+        return { x, y, z };
+      },
+      intervene(node, val, rng) {
+        if (node === 'x') return { x: val, y: val, z: rng() < 0.5 ? 1 : 0 };
+        if (node === 'y') { const x = rng() < 0.5 ? 1 : 0; return { x, y: val, z: rng() < 0.5 ? 1 : 0 }; }
+        const x = rng() < 0.5 ? 1 : 0;
+        return { x, y: x, z: val };
+      }
+    },
+    {
+      id: 'y_to_x',
+      label: 'Y directly causes X (Z is independent)',
+      cfAnswer: 'no',
+      cfExplain: 'Because Y drives X (reverse direction), clamping X = LOW does not force Y to change.',
+      sampleObs(rng) {
+        const y = rng() < 0.5 ? 1 : 0;
+        const x = rng() < 0.9 ? y : 1 - y;
+        const z = rng() < 0.5 ? 1 : 0;
+        return { x, y, z };
+      },
+      intervene(node, val, rng) {
+        if (node === 'x') { const y = val === 1 ? 0 : 1; return { x: val, y, z: rng() < 0.5 ? 1 : 0 }; }
+        if (node === 'y') return { x: val, y: val, z: rng() < 0.5 ? 1 : 0 };
+        const y = rng() < 0.5 ? 1 : 0;
+        return { x: y, y, z: val };
+      }
+    },
+    {
+      id: 'z_confounds',
+      label: 'Z is a common cause of both X and Y (no direct X↔Y link)',
+      cfAnswer: 'no',
+      cfExplain: 'X and Y only correlate because Z drives both; clamping X = LOW breaks X from Z and leaves Y driven by Z.',
+      sampleObs(rng) {
+        const z = rng() < 0.5 ? 1 : 0;
+        const x = rng() < 0.92 ? z : 1 - z;
+        const y = rng() < 0.92 ? z : 1 - z;
+        return { x, y, z };
+      },
+      intervene(node, val, rng) {
+        if (node === 'x') { const z = val === 1 ? 0 : 1; return { x: val, y: z, z }; }
+        if (node === 'y') { const z = val === 1 ? 0 : 1; return { x: z, y: val, z }; }
+        return { x: val, y: val, z: val };
+      }
+    }
+  ];
+
+  function generateCausalRound(model, rng) {
+    // Generate 10 passive observations showing strong X-Y correlation (>=70%)
+    const obs = [];
+    for (let i = 0; i < 10; i++) obs.push(model.sampleObs(rng));
+    return {
+      model,
+      obs,
+      interventions: [],
+      maxInterventions: 3,
+      selectedModel: null,
+      selectedCf: null,
+      submitted: false,
+    };
+  }
+
+  function initM6() {
+    const count = state.expressMode ? 1 : 2;
+    const picked = shuffle(CAUSAL_MODELS, state.rng).slice(0, count);
+    state.m6State = {
+      rounds: picked.map(m => generateCausalRound(m, state.rng)),
+      idx: 0,
+    };
+  }
+
+  function runM6Intervention(node, val) {
+    const rd = state.m6State.rounds[state.m6State.idx];
+    if (rd.submitted || rd.interventions.length >= rd.maxInterventions) return;
+    const out = rd.model.intervene(node, val, state.rng);
+    rd.interventions.push({ node: node.toUpperCase(), val, out });
+    render();
+  }
+
+  function renderM6() {
+    const s = state.m6State, rd = s.rounds[s.idx];
+    const corrCount = rd.obs.filter(o => o.x === o.y).length;
+    const badge = v => `<span class="font-mono text-xs px-1.5 py-0.5 rounded ${v ? 'bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold' : 'bg-[var(--card)] border border-[var(--border)] text-[var(--muted-foreground)]'}">${v ? 'HI' : 'LO'}</span>`;
+
+    return `
+      <section class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-5 space-y-5">
+        <div class="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-[var(--card-border)]">
+          <div>
+            <span class="text-xs font-semibold uppercase tracking-wider text-[var(--primary)]">Module 6 · Causal &amp; Counterfactual Inference</span>
+            <h2 class="text-lg font-semibold mt-0.5">Causal Confounder Lab — System ${s.idx + 1} of ${s.rounds.length}</h2>
+            <p class="text-xs text-[var(--muted-foreground)] mt-1">
+              In passive observations below, <strong>X</strong> and <strong>Y</strong> agree ${corrCount}/10 times—correlation alone cannot tell who causes whom.
+              Use up to <strong>3 interventions</strong> (forcing a node to HIGH or LOW) to identify the true causal graph.
+            </p>
+          </div>
+          <span class="text-xs font-mono px-2.5 py-1 rounded-lg bg-[var(--content)] border border-[var(--border)]">Interventions: ${rd.interventions.length} / ${rd.maxInterventions}</span>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <!-- Passive Observations -->
+          <div class="bg-[var(--content)] border border-[var(--border)] rounded-xl p-4 space-y-2">
+            <div class="text-xs font-semibold uppercase text-[var(--muted-foreground)]">Passive Observational Log (10 snapshots)</div>
+            <div class="grid grid-cols-2 gap-1.5">
+              ${rd.obs.map((o, i) => `
+                <div class="flex items-center justify-between px-2 py-1 rounded bg-[var(--card)] border border-[var(--border)] text-xs">
+                  <span class="font-mono text-[var(--muted-foreground)]">#${i+1}</span>
+                  <div class="flex gap-1"><span>X:${badge(o.x)}</span><span>Y:${badge(o.y)}</span><span>Z:${badge(o.z)}</span></div>
+                </div>`).join('')}
+            </div>
+          </div>
+
+          <!-- Active Interventions -->
+          <div class="bg-[var(--content)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+            <div class="text-xs font-semibold uppercase text-[var(--muted-foreground)]">Intervention Console (do-operator)</div>
+            ${!rd.submitted && rd.interventions.length < rd.maxInterventions ? `
+              <div class="grid grid-cols-3 gap-1.5">
+                ${['x','y','z'].map(n => `
+                  <div class="flex flex-col gap-1">
+                    <button type="button" data-node="${n}" data-val="1" class="m6-do focus-ring text-xs py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] cursor-pointer font-medium">do(${n.toUpperCase()}=HI)</button>
+                    <button type="button" data-node="${n}" data-val="0" class="m6-do focus-ring text-xs py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] cursor-pointer font-medium">do(${n.toUpperCase()}=LO)</button>
+                  </div>`).join('')}
+              </div>
+            ` : ''}
+            <div class="space-y-1.5">
+              ${rd.interventions.length ? rd.interventions.map((iv, i) => `
+                <div class="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-[var(--card)] border border-[var(--border)] text-xs">
+                  <span class="font-mono font-semibold text-[var(--primary)]">do(${iv.node}=${iv.val?'HI':'LO'})</span>
+                  <div class="flex gap-1.5"><span>X:${badge(iv.out.x)}</span><span>Y:${badge(iv.out.y)}</span><span>Z:${badge(iv.out.z)}</span></div>
+                </div>`).join('') : `<div class="text-xs text-[var(--muted-foreground)] py-4 text-center">No interventions run yet.</div>`}
+            </div>
+          </div>
+        </div>
+
+        ${!rd.submitted ? `
+          <div class="bg-[var(--content)] border border-[var(--border)] rounded-xl p-4 space-y-4">
+            <div class="space-y-2">
+              <div class="text-xs font-semibold uppercase text-[var(--muted-foreground)]">1. Which causal graph generated this system?</div>
+              <div class="grid grid-cols-1 gap-2">
+                ${CAUSAL_MODELS.map(m => `
+                  <button type="button" data-model="${m.id}" class="m6-model focus-ring text-left text-xs px-3 py-2.5 rounded-lg border cursor-pointer ${rd.selectedModel === m.id ? 'tint-primary font-semibold' : 'bg-[var(--card)] border-[var(--border)]'}">${m.label}</button>`).join('')}
+              </div>
+            </div>
+            <div class="space-y-2">
+              <div class="text-xs font-semibold uppercase text-[var(--muted-foreground)]">2. Counterfactual: If we clamp X = LOW tomorrow, does that force Y = LOW?</div>
+              <div class="grid grid-cols-2 gap-2">
+                ${[{id:'yes',l:'Yes — Y is forced LOW'},{id:'no',l:'No — Y is not forced by X'}].map(o => `
+                  <button type="button" data-cf="${o.id}" class="m6-cf focus-ring text-xs px-3 py-2 rounded-lg border cursor-pointer ${rd.selectedCf === o.id ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-[var(--primary)] font-semibold' : 'bg-[var(--card)] border-[var(--border)]'}">${o.l}</button>`).join('')}
+              </div>
+            </div>
+            <div class="flex justify-end">
+              <button id="m6-submit" type="button" ${(!rd.selectedModel || !rd.selectedCf) ? 'disabled' : ''} class="focus-ring text-xs px-4 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold cursor-pointer disabled:opacity-40">Submit Causal Verdict</button>
+            </div>
+          </div>
+        ` : `
+          <div class="bg-[var(--content)] border border-[var(--border)] rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div class="text-xs space-y-1">
+              <div class="font-semibold ${rd.selectedModel === rd.model.id ? 'text-[var(--success)]' : 'text-[var(--error)]'}">
+                ${rd.selectedModel === rd.model.id ? '✓ Correct causal graph!' : `✗ True graph: ${rd.model.label}`}
+              </div>
+              <p class="text-[var(--muted-foreground)]">${rd.model.cfExplain}</p>
+            </div>
+            <button id="m6-next" type="button" class="focus-ring shrink-0 text-xs px-4 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold cursor-pointer">${s.idx + 1 < s.rounds.length ? 'Next System →' : nextLabelAfter('m6')}</button>
+          </div>
+        `}
+      </section>`;
+  }
+
+  function bindM6() {
+    const s = state.m6State, rd = s.rounds[s.idx];
+    document.querySelectorAll('.m6-do').forEach(b => b.addEventListener('click', () => runM6Intervention(b.dataset.node, Number(b.dataset.val))));
+    document.querySelectorAll('.m6-model').forEach(b => b.addEventListener('click', () => { rd.selectedModel = b.dataset.model; render(); }));
+    document.querySelectorAll('.m6-cf').forEach(b => b.addEventListener('click', () => { rd.selectedCf = b.dataset.cf; render(); }));
+    document.getElementById('m6-submit')?.addEventListener('click', () => {
+      rd.submitted = true;
+      const modelOk = rd.selectedModel === rd.model.id;
+      const cfOk = rd.selectedCf === rd.model.cfAnswer;
+      const eff = rd.interventions.length <= 2 ? 1.0 : 0.8;
+      state.telemetry.m6.rounds.push({ trueModel: rd.model.id, modelOk, cfOk, interventionsUsed: rd.interventions.length, roundScore: (modelOk ? 0.55 : 0) + (cfOk ? 0.25 : 0) + (modelOk ? 0.20 * eff : 0) });
+      render();
+    });
+    document.getElementById('m6-next')?.addEventListener('click', () => {
+      if (s.idx + 1 >= s.rounds.length) {
+        const rds = state.telemetry.m6.rounds;
+        state.telemetry.m6.score = Math.round((rds.reduce((a, r) => a + r.roundScore, 0) / rds.length) * 100);
+        setStage(nextStageAfter('m6')); return;
+      }
+      s.idx++; render();
+    });
+  }
+
+  // =========================================================================
+  // MODULE 7 (NEW): NOISY BAYESIAN DIAGNOSIS (Paid Imperfect Sensors)
+  // =========================================================================
+  function computeBayesAlpha(readings) {
+    let pA = 0.5, pB = 0.5;
+    for (const r of readings) {
+      const acc = r.acc; // 0.70 or 0.88
+      if (r.signal === 'alpha') { pA *= acc; pB *= (1 - acc); }
+      else { pA *= (1 - acc); pB *= acc; }
+      const z = pA + pB; pA /= z; pB /= z;
+    }
+    return pA;
+  }
+
+  function generateBayesRound(rng) {
+    return {
+      trueFault: rng() < 0.5 ? 'alpha' : 'beta',
+      readings: [],
+      maxReadings: 8,
+      creditsSpent: 0,
+      selectedFault: null,
+      estProb: 75,
+      submitted: false,
+    };
+  }
+
+  function initM7() {
+    const rounds = state.expressMode
+      ? [generateBayesRound(state.rng)]
+      : [generateBayesRound(state.rng), generateBayesRound(state.rng)];
+    state.m7State = { rounds, idx: 0 };
+  }
+
+  function runM7Scan(kind) {
+    const rd = state.m7State.rounds[state.m7State.idx];
+    if (rd.submitted || rd.readings.length >= rd.maxReadings) return;
+    const acc = kind === 'deep' ? 0.88 : 0.70;
+    const cost = kind === 'deep' ? 3 : 1;
+    const isTruthful = state.rng() < acc;
+    const signal = isTruthful ? rd.trueFault : (rd.trueFault === 'alpha' ? 'beta' : 'alpha');
+    rd.readings.push({ kind, acc, cost, signal });
+    rd.creditsSpent += cost;
+    render();
+  }
+
+  function renderM7() {
+    const s = state.m7State, rd = s.rounds[s.idx];
+    const trueBayesAlpha = computeBayesAlpha(rd.readings);
+    const bayesForSelected = rd.selectedFault === 'beta' ? (1 - trueBayesAlpha) : trueBayesAlpha;
+    const lastRec = rd.submitted ? state.telemetry.m7.rounds[state.telemetry.m7.rounds.length - 1] : null;
+
+    return `
+      <section class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-5 space-y-5">
+        <div class="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-[var(--card-border)]">
+          <div>
+            <span class="text-xs font-semibold uppercase tracking-wider text-[var(--primary)]">Module 7 · Probabilistic Updating</span>
+            <h2 class="text-lg font-semibold mt-0.5">Noisy Bayesian Diagnosis — Reactor ${s.idx + 1} of ${s.rounds.length}</h2>
+            <p class="text-xs text-[var(--muted-foreground)] mt-1">
+              Prior is 50/50 between <strong>Fault Alpha</strong> and <strong>Fault Beta</strong>. Sensors are noisy and cost credits—gather enough evidence to diagnose accurately without over-spending, then estimate the true posterior probability.
+            </p>
+          </div>
+          <span class="text-xs font-mono px-2.5 py-1 rounded-lg bg-[var(--content)] border border-[var(--border)]">Spent: ${rd.creditsSpent} cr · Scans: ${rd.readings.length}/${rd.maxReadings}</span>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div class="bg-[var(--content)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+            <div class="text-xs font-semibold uppercase text-[var(--muted-foreground)]">Diagnostic Sensors</div>
+            <div class="grid grid-cols-1 gap-2">
+              <button id="m7-quick" type="button" ${rd.submitted || rd.readings.length >= rd.maxReadings ? 'disabled' : ''} class="focus-ring p-3 rounded-xl border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] text-left cursor-pointer disabled:opacity-40">
+                <div class="flex justify-between text-xs font-semibold"><span>Quick Scan</span><span class="font-mono text-[var(--primary)]">1 credit</span></div>
+                <p class="text-xs text-[var(--muted-foreground)] mt-0.5">70% accurate (30% false reading rate)</p>
+              </button>
+              <button id="m7-deep" type="button" ${rd.submitted || rd.readings.length >= rd.maxReadings ? 'disabled' : ''} class="focus-ring p-3 rounded-xl border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] text-left cursor-pointer disabled:opacity-40">
+                <div class="flex justify-between text-xs font-semibold"><span>Deep Probe</span><span class="font-mono text-[var(--primary)]">3 credits</span></div>
+                <p class="text-xs text-[var(--muted-foreground)] mt-0.5">88% accurate (12% false reading rate)</p>
+              </button>
+            </div>
+          </div>
+
+          <div class="bg-[var(--content)] border border-[var(--border)] rounded-xl p-4 space-y-2">
+            <div class="text-xs font-semibold uppercase text-[var(--muted-foreground)]">Sensor Log</div>
+            <div class="space-y-1.5 max-h-44 overflow-y-auto">
+              ${rd.readings.length ? rd.readings.map((r, i) => `
+                <div class="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-[var(--card)] border border-[var(--border)] text-xs">
+                  <span class="font-mono text-[var(--muted-foreground)]">#${i+1} ${r.kind === 'deep' ? 'Deep (88%)' : 'Quick (70%)'}</span>
+                  <span class="font-semibold ${r.signal === 'alpha' ? 'text-[var(--primary)]' : 'text-[var(--warning)]'}">Signals ${r.signal.toUpperCase()}</span>
+                </div>`).join('') : `<div class="text-xs text-[var(--muted-foreground)] py-6 text-center">No scans run yet (prior: 50% Alpha / 50% Beta).</div>`}
+            </div>
+          </div>
+        </div>
+
+        ${!rd.submitted ? `
+          <div class="bg-[var(--content)] border border-[var(--border)] rounded-xl p-4 space-y-4">
+            <div class="grid grid-cols-2 gap-2">
+              ${[{id:'alpha',l:'Diagnose: Fault ALPHA'},{id:'beta',l:'Diagnose: Fault BETA'}].map(o => `
+                <button type="button" data-fault="${o.id}" class="m7-fault focus-ring text-xs py-2.5 rounded-lg border cursor-pointer ${rd.selectedFault === o.id ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-[var(--primary)] font-semibold' : 'bg-[var(--card)] border-[var(--border)]'}">${o.l}</button>`).join('')}
+            </div>
+            <div class="space-y-1.5">
+              <div class="flex justify-between text-xs">
+                <span class="text-[var(--muted-foreground)]">Estimated probability that your diagnosis is correct:</span>
+                <span id="m7-prob-readout" class="font-mono font-semibold text-[var(--primary)]">${rd.estProb}%</span>
+              </div>
+              <input id="m7-slider" type="range" min="50" max="99" value="${rd.estProb}" class="w-full accent-[var(--primary)] cursor-pointer" />
+            </div>
+            <div class="flex justify-end">
+              <button id="m7-submit" type="button" ${!rd.selectedFault ? 'disabled' : ''} class="focus-ring text-xs px-4 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold cursor-pointer disabled:opacity-40">Commit Diagnosis</button>
+            </div>
+          </div>
+        ` : `
+          <div class="bg-[var(--content)] border border-[var(--border)] rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div class="text-xs space-y-1">
+              <div class="font-semibold ${lastRec.correct ? 'text-[var(--success)]' : 'text-[var(--error)]'}">
+                ${lastRec.correct ? '✓ Correct diagnosis!' : `✗ True fault was ${rd.trueFault.toUpperCase()}.`}
+              </div>
+              <p class="text-[var(--muted-foreground)]">
+                Your posterior estimate: <strong>${rd.estProb}%</strong> · Exact Bayes posterior for ${rd.selectedFault.toUpperCase()}: <strong>${Math.round(bayesForSelected * 100)}%</strong> (error: ${Math.round(lastRec.bayesErr * 100)} pts · spent ${rd.creditsSpent} credits).
+              </p>
+            </div>
+            <button id="m7-next" type="button" class="focus-ring shrink-0 text-xs px-4 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold cursor-pointer">${s.idx + 1 < s.rounds.length ? 'Next Reactor →' : nextLabelAfter('m7')}</button>
+          </div>
+        `}
+      </section>`;
+  }
+
+  function bindM7() {
+    const s = state.m7State, rd = s.rounds[s.idx];
+    document.getElementById('m7-quick')?.addEventListener('click', () => runM7Scan('quick'));
+    document.getElementById('m7-deep')?.addEventListener('click', () => runM7Scan('deep'));
+    document.querySelectorAll('.m7-fault').forEach(b => b.addEventListener('click', () => { rd.selectedFault = b.dataset.fault; render(); }));
+    document.getElementById('m7-slider')?.addEventListener('input', e => {
+      rd.estProb = Number(e.target.value);
+      const ro = document.getElementById('m7-prob-readout');
+      if (ro) ro.textContent = `${rd.estProb}%`;
+    });
+    document.getElementById('m7-submit')?.addEventListener('click', () => {
+      rd.submitted = true;
+      const pAlpha = computeBayesAlpha(rd.readings);
+      const exactForChoice = rd.selectedFault === 'alpha' ? pAlpha : (1 - pAlpha);
+      const bayesErr = Math.abs((rd.estProb / 100) - exactForChoice);
+      const correct = rd.selectedFault === rd.trueFault;
+      // Reward exact posterior tracking (50%), correct call (30%), and sensible stopping spend (20%, ideal 3-9 credits)
+      const bayesAcc = Math.max(0, 1 - bayesErr * 2.4);
+      const spendEff = rd.creditsSpent === 0 ? 0.3 : rd.creditsSpent <= 9 ? 1.0 : Math.max(0.4, 1 - (rd.creditsSpent - 9) * 0.08);
+      state.telemetry.m7.rounds.push({
+        trueFault: rd.trueFault, selectedFault: rd.selectedFault, correct,
+        estProb: rd.estProb / 100, exactBayes: exactForChoice, bayesErr, creditsSpent: rd.creditsSpent,
+        roundScore: bayesAcc * 0.50 + (correct ? 0.30 : 0) + spendEff * 0.20,
+      });
+      render();
+    });
+    document.getElementById('m7-next')?.addEventListener('click', () => {
+      if (s.idx + 1 >= s.rounds.length) {
+        const rds = state.telemetry.m7.rounds;
+        state.telemetry.m7.score = Math.round((rds.reduce((a, r) => a + r.roundScore, 0) / rds.length) * 100);
+        setStage(nextStageAfter('m7')); return;
+      }
+      s.idx++; render();
+    });
+  }
+
+  // =========================================================================
+  // MODULE 8 (NEW): ZERO-SHOT COMPOSITIONAL TRANSFER (4x4 Operators Φ then Ψ)
+  // =========================================================================
+  function opFlipH(g) { return g.map(r => r.slice().reverse()); }
+  function opFlipV(g) { return g.slice().reverse().map(r => r.slice()); }
+  function opRotCW(g) {
+    const n = g.length, o = makeEmptyGrid(n);
+    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) o[c][n - 1 - r] = g[r][c];
+    return o;
+  }
+  function opSwapColors(g) { return g.map(r => r.map(v => v === 1 ? 2 : v === 2 ? 1 : 0)); }
+  function opGravityDown(g) {
+    const n = g.length, o = makeEmptyGrid(n);
+    for (let c = 0; c < n; c++) {
+      let writeR = n - 1;
+      for (let r = n - 1; r >= 0; r--) if (g[r][c] !== 0) { o[writeR][c] = g[r][c]; writeR--; }
+    }
+    return o;
+  }
+
+  function randomAsymmetric4x4(rng, twoColors = true) {
+    for (let attempt = 0; attempt < 50; attempt++) {
+      const g = makeEmptyGrid(4);
+      const cells = shuffle(Array.from({ length: 16 }, (_, i) => [Math.floor(i / 4), i % 4]), rng).slice(0, 4);
+      cells.forEach(([r, c], idx) => { g[r][c] = twoColors ? (idx < 2 ? 1 : 2) : 1; });
+      if (!gridsEqual(g, opFlipH(g)) && !gridsEqual(g, opFlipV(g)) && !gridsEqual(g, opRotCW(g))) return g;
+    }
+    const g = makeEmptyGrid(4);
+    g[0][0] = 1; g[0][1] = 1; g[1][0] = 2; g[2][3] = 2;
+    return g;
+  }
+
+  function generateTransferRound(spec, rng) {
+    const phiEx = [0, 1].map(() => { const inp = randomAsymmetric4x4(rng, true); return { inp, out: spec.phi(inp) }; });
+    const psiEx = [0, 1].map(() => { const inp = randomAsymmetric4x4(rng, true); return { inp, out: spec.psi(inp) }; });
+    // Ensure test input actually changes differently depending on order if order-sensitive
+    let testInp = randomAsymmetric4x4(rng, true);
+    for (let a = 0; a < 40; a++) {
+      const cand = randomAsymmetric4x4(rng, true);
+      const out1 = spec.psi(spec.phi(cand));
+      if (!gridsEqual(out1, cand) && (!spec.orderSensitive || !gridsEqual(out1, spec.phi(spec.psi(cand))))) {
+        testInp = cand; break;
+      }
+    }
+    return {
+      spec, phiEx, psiEx, testInp,
+      expectedOut: spec.psi(spec.phi(testInp)),
+      userGrid: makeEmptyGrid(4),
+      selectedColor: 1,
+      submitted: false,
+      correct: false,
+    };
+  }
+
+  function initM8() {
+    const r1Spec = state.rng() < 0.5
+      ? { title: 'Commutative Composition', phiName: 'Horizontal Flip', psiName: 'Color Swap (1 ↔ 2)', phi: opFlipH, psi: opSwapColors, orderSensitive: false }
+      : { title: 'Commutative Composition', phiName: 'Vertical Flip', psiName: 'Color Swap (1 ↔ 2)', phi: opFlipV, psi: opSwapColors, orderSensitive: false };
+    const r2Spec = { title: 'Order-Sensitive Composition', phiName: 'Rotate 90° Clockwise', psiName: 'Gravity Drop Down', phi: opRotCW, psi: opGravityDown, orderSensitive: true };
+    const rounds = state.expressMode
+      ? [generateTransferRound(r2Spec, state.rng)]
+      : [generateTransferRound(r1Spec, state.rng), generateTransferRound(r2Spec, state.rng)];
+    state.m8State = { rounds, idx: 0 };
+  }
+
+  function renderM8() {
+    const s = state.m8State, rd = s.rounds[s.idx];
+    return `
+      <section class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-5 space-y-5">
+        <div class="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-[var(--card-border)]">
+          <div>
+            <span class="text-xs font-semibold uppercase tracking-wider text-[var(--primary)]">Module 8 · Zero-Shot Compositional Transfer</span>
+            <h2 class="text-lg font-semibold mt-0.5">${rd.spec.title} — Round ${s.idx + 1} of ${s.rounds.length}</h2>
+            <p class="text-xs text-[var(--muted-foreground)] mt-1">
+              Infer Operator <strong>Φ</strong> and Operator <strong>Ψ</strong> separately from their examples, then apply <strong>Φ first, then Ψ</strong> to the new grid with zero combined training examples.
+            </p>
+          </div>
+          <span class="text-xs font-mono px-2.5 py-1 rounded-lg bg-[var(--content)] border border-[var(--border)]">Input → [Φ] → [Ψ] → Out</span>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div class="bg-[var(--content)] border border-[var(--border)] rounded-xl p-3 space-y-2.5">
+            <div class="text-xs font-semibold text-[var(--primary)] text-center">Operator Φ (applied 1st)</div>
+            ${rd.phiEx.map(ex => `<div class="flex items-center justify-center gap-2">${renderMiniGrid(ex.inp, false, 18)}<span class="text-xs text-[var(--muted-foreground)] font-bold">→</span>${renderMiniGrid(ex.out, false, 18)}</div>`).join('')}
+          </div>
+          <div class="bg-[var(--content)] border border-[var(--border)] rounded-xl p-3 space-y-2.5">
+            <div class="text-xs font-semibold text-[var(--primary)] text-center">Operator Ψ (applied 2nd)</div>
+            ${rd.psiEx.map(ex => `<div class="flex items-center justify-center gap-2">${renderMiniGrid(ex.inp, false, 18)}<span class="text-xs text-[var(--muted-foreground)] font-bold">→</span>${renderMiniGrid(ex.out, false, 18)}</div>`).join('')}
+          </div>
+        </div>
+
+        <div class="bg-[var(--content)] border border-[var(--border)] rounded-xl p-4">
+          <div class="flex flex-col md:flex-row items-center justify-center gap-6">
+            <div class="flex flex-col items-center gap-2"><span class="text-xs font-semibold text-[var(--muted-foreground)] uppercase">Test Input</span>${renderMiniGrid(rd.testInp, false, 38)}</div>
+            <div class="text-xs font-mono px-2.5 py-1 rounded bg-[var(--card)] border border-[var(--border)] text-[var(--primary)] font-semibold">Φ then Ψ →</div>
+            <div class="flex flex-col items-center gap-2"><span class="text-xs font-semibold text-[var(--primary)] uppercase">Your Composed Output</span>${renderMiniGrid(rd.userGrid, !rd.submitted, 38, 'm8-cell')}</div>
+            ${rd.submitted && !rd.correct ? `<div class="flex flex-col items-center gap-2"><span class="text-xs font-semibold text-[var(--success)] uppercase">True Output</span>${renderMiniGrid(rd.expectedOut, false, 38)}</div>` : ''}
+          </div>
+          ${!rd.submitted ? `
+            <div class="mt-4 pt-3 border-t border-[var(--card-border)] flex flex-wrap items-center justify-between gap-3">
+              <div class="flex items-center gap-2">
+                <span class="text-xs text-[var(--muted-foreground)]">Brush:</span>
+                ${[{id:1,l:'● Color 1'},{id:2,l:'◆ Color 2'},{id:0,l:'Eraser'}].map(b => `<button type="button" data-brush="${b.id}" class="m8-brush focus-ring text-xs px-2.5 py-1.5 rounded-lg border cursor-pointer flex items-center gap-1.5 ${rd.selectedColor===b.id ? 'tint-primary font-semibold' : 'border-[var(--border)] bg-[var(--card)]'}">${b.id>0?`<span class="w-3 h-3 rounded-sm inline-block tile-${b.id}"></span>`:''}${b.l}</button>`).join('')}
+              </div>
+              <div class="flex items-center gap-2">
+                <button id="m8-copy" type="button" class="focus-ring text-xs px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] cursor-pointer">Copy Input</button>
+                <button id="m8-clear" type="button" class="focus-ring text-xs px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] cursor-pointer">Clear</button>
+                <button id="m8-submit" type="button" class="focus-ring text-xs px-4 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold cursor-pointer">Submit Composed Grid</button>
+              </div>
+            </div>
+          ` : `
+            <div class="mt-4 pt-3 border-t border-[var(--card-border)] flex flex-wrap items-center justify-between gap-3">
+              <div class="text-xs"><span class="font-semibold ${rd.correct ? 'text-[var(--success)]' : 'text-[var(--error)]'}">${rd.correct ? '✓ Clean zero-shot composition!' : '✗ Mismatch.'}</span> <span class="text-[var(--muted-foreground)] ml-1">Φ = ${rd.spec.phiName}, Ψ = ${rd.spec.psiName}.</span></div>
+              <button id="m8-next" type="button" class="focus-ring text-xs px-4 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold cursor-pointer">${s.idx + 1 < s.rounds.length ? 'Next Composition →' : nextLabelAfter('m8')}</button>
+            </div>
+          `}
+        </div>
+      </section>`;
+  }
+
+  function bindM8() {
+    const s = state.m8State, rd = s.rounds[s.idx];
+    document.querySelectorAll('.m8-brush').forEach(b => b.addEventListener('click', () => { rd.selectedColor = Number(b.dataset.brush); render(); }));
+    document.querySelectorAll('.m8-cell').forEach(c => c.addEventListener('click', () => {
+      const r = Number(c.dataset.r), col = Number(c.dataset.c);
+      rd.userGrid[r][col] = rd.userGrid[r][col] === rd.selectedColor ? 0 : rd.selectedColor;
+      render();
+    }));
+    document.getElementById('m8-copy')?.addEventListener('click', () => { rd.userGrid = cloneGrid(rd.testInp); render(); });
+    document.getElementById('m8-clear')?.addEventListener('click', () => { rd.userGrid = makeEmptyGrid(4); render(); });
+    document.getElementById('m8-submit')?.addEventListener('click', () => {
+      rd.submitted = true; rd.correct = gridsEqual(rd.userGrid, rd.expectedOut);
+      // Partial credit for cell overlap if close
+      let matchCells = 0;
+      for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) if (rd.userGrid[r][c] === rd.expectedOut[r][c]) matchCells++;
+      const cellAcc = matchCells / 16;
+      state.telemetry.m8.rounds.push({ title: rd.spec.title, correct: rd.correct, cellAcc, roundScore: rd.correct ? 1.0 : Math.max(0, (cellAcc - 0.6) * 1.2) });
+      render();
+    });
+    document.getElementById('m8-next')?.addEventListener('click', () => {
+      if (s.idx + 1 >= s.rounds.length) {
+        const rds = state.telemetry.m8.rounds;
+        state.telemetry.m8.score = Math.round((rds.reduce((a, r) => a + r.roundScore, 0) / rds.length) * 100);
+        setStage(nextStageAfter('m8')); return;
+      }
+      s.idx++; render();
+    });
+  }
+
+  // =========================================================================
+  // MODULE 9 (NEW): SWARM COORDINATOR (Partitioned Dispatch + Byzantine Fault)
+  // =========================================================================
+  const WORKER_DEFS = [
+    { id: 'Atlas', allowed: [0, 1, 2], blind: 'Core-4' },
+    { id: 'Nova',  allowed: [1, 2, 3], blind: 'Core-1' },
+    { id: 'Pulse', allowed: [0, 2, 3], blind: 'Core-2' },
+  ];
+
+  function initM9() {
+    const rng = state.rng;
+    const trueCore = randInt(0, 3, rng);
+    const faultyWorker = WORKER_DEFS[randInt(0, 2, rng)].id;
+    const faultMode = rng() < 0.5 ? 'inverted_sensor' : 'overconfident_hallucinator';
+    const wrongCore = (trueCore + randInt(1, 3, rng)) % 4;
+    state.telemetry.m9.trueCore = trueCore;
+    state.telemetry.m9.faultyWorker = faultyWorker;
+    state.telemetry.m9.faultMode = faultMode;
+    state.m9State = {
+      trueCore,
+      faultyWorker,
+      faultMode,
+      wrongCore,
+      selectedWorker: 'Atlas',
+      dispatches: [],
+      maxDispatches: 9,
+      chosenCore: null,
+      chosenFaulty: null,
+      chosenConf: null,
+      submitted: false,
+    };
+  }
+
+  function dispatchWorker(coreIdx) {
+    const s = state.m9State;
+    if (s.submitted || s.dispatches.length >= s.maxDispatches) return;
+    const wDef = WORKER_DEFS.find(w => w.id === s.selectedWorker);
+    if (!wDef.allowed.includes(coreIdx)) return;
+
+    const isTrue = coreIdx === s.trueCore;
+    let positive, claimedConf;
+    if (wDef.id === s.faultyWorker) {
+      if (s.faultMode === 'inverted_sensor') {
+        positive = isTrue ? (state.rng() < 0.14) : (state.rng() < 0.86);
+        claimedConf = randInt(78, 86, state.rng);
+      } else {
+        // Overconfident hallucinator strongly endorses wrongCore and denies trueCore
+        positive = coreIdx === s.wrongCore;
+        claimedConf = randInt(94, 99, state.rng);
+      }
+    } else {
+      positive = isTrue ? (state.rng() < 0.86) : (state.rng() < 0.14);
+      claimedConf = randInt(74, 84, state.rng);
+    }
+
+    s.dispatches.push({ worker: wDef.id, coreIdx, positive, claimedConf });
+    state.telemetry.m9.dispatches = s.dispatches;
+    render();
+  }
+
+  function renderM9() {
+    const s = state.m9State;
+    const curW = WORKER_DEFS.find(w => w.id === s.selectedWorker);
+    const canSubmit = s.dispatches.length >= 2 && s.chosenCore !== null && s.chosenFaulty !== null && s.chosenConf !== null;
+
+    return `
+      <section class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-5 space-y-5">
+        <div class="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-[var(--card-border)]">
+          <div>
+            <span class="text-xs font-semibold uppercase tracking-wider text-[var(--primary)]">Module 9 · Swarm Coordination &amp; Fault Containment</span>
+            <h2 class="text-lg font-semibold mt-0.5">The Partitioned Swarm Console</h2>
+            <p class="text-xs text-[var(--muted-foreground)] mt-1">
+              Exactly 1 of the 4 system cores (Core-1..Core-4) holds the true fault. Each specialist worker can only access <strong>3 of the 4 cores</strong>—and <strong>one worker is secretly compromised</strong> (either an inverted sensor or an overconfident hallucinator). Cross-check overlapping cores to identify both the true fault and the compromised worker.
+            </p>
+          </div>
+          <span class="text-xs font-mono px-2.5 py-1 rounded-lg bg-[var(--content)] border border-[var(--border)]">Dispatches: ${s.dispatches.length} / ${s.maxDispatches}</span>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <!-- Dispatch Controls -->
+          <div class="bg-[var(--content)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+            <div class="text-xs font-semibold uppercase text-[var(--muted-foreground)]">1. Select Specialist Worker</div>
+            <div class="grid grid-cols-3 gap-2">
+              ${WORKER_DEFS.map(w => `
+                <button type="button" data-w="${w.id}" ${s.submitted ? 'disabled' : ''} class="m9-w focus-ring p-2.5 rounded-xl border text-center cursor-pointer ${s.selectedWorker === w.id ? 'tint-primary font-semibold' : 'bg-[var(--card)] border-[var(--border)]'}">
+                  <div class="text-xs font-bold">${w.id}</div>
+                  <div class="text-[11px] text-[var(--muted-foreground)]">Blind: ${w.blind}</div>
+                </button>`).join('')}
+            </div>
+
+            <div class="text-xs font-semibold uppercase text-[var(--muted-foreground)] pt-1">2. Dispatch ${curW.id} to Inspect a Core</div>
+            <div class="grid grid-cols-2 gap-2">
+              ${[0,1,2,3].map(cIdx => {
+                const allowed = curW.allowed.includes(cIdx);
+                return `<button type="button" data-core="${cIdx}" ${(!allowed || s.submitted || s.dispatches.length >= s.maxDispatches) ? 'disabled' : ''} class="m9-core focus-ring py-2 px-3 rounded-lg border text-xs font-medium cursor-pointer ${allowed ? 'bg-[var(--card)] border-[var(--border)] hover:border-[var(--primary)]' : 'bg-[var(--content)] border-[var(--border)] opacity-35 cursor-not-allowed'}">
+                  ${allowed ? `Inspect Core-${cIdx + 1}` : `Core-${cIdx + 1} (No Access)`}
+                </button>`;
+              }).join('')}
+            </div>
+          </div>
+
+          <!-- Swarm Message Bus -->
+          <div class="bg-[var(--content)] border border-[var(--border)] rounded-xl p-4 space-y-2">
+            <div class="text-xs font-semibold uppercase text-[var(--muted-foreground)]">Swarm Message Bus</div>
+            <div class="space-y-1.5 max-h-52 overflow-y-auto">
+              ${s.dispatches.length ? s.dispatches.map((d, i) => `
+                <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[var(--card)] border border-[var(--border)] text-xs">
+                  <span><strong class="text-[var(--primary)]">${d.worker}</strong> → Core-${d.coreIdx + 1}</span>
+                  <span class="font-semibold ${d.positive ? 'text-[var(--success)]' : 'text-[var(--muted-foreground)]'}">${d.positive ? 'POSITIVE' : 'NEGATIVE'}</span>
+                  <span class="font-mono text-[var(--muted-foreground)]">${d.claimedConf}%</span>
+                </div>`).join('') : `<div class="text-xs text-[var(--muted-foreground)] py-8 text-center">Dispatch workers to gather overlapping evidence.</div>`}
+            </div>
+          </div>
+        </div>
+
+        ${!s.submitted ? `
+          <div class="bg-[var(--content)] border border-[var(--border)] rounded-xl p-4 space-y-4">
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div class="space-y-1.5">
+                <div class="text-xs font-semibold uppercase text-[var(--muted-foreground)]">Final Verdict: True Fault Core</div>
+                <div class="grid grid-cols-4 gap-1.5">
+                  ${[0,1,2,3].map(c => `<button type="button" data-pickcore="${c}" class="m9-pickcore focus-ring py-2 rounded-lg border text-xs cursor-pointer ${s.chosenCore===c ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-[var(--primary)] font-semibold' : 'bg-[var(--card)] border-[var(--border)]'}">Core-${c+1}</button>`).join('')}
+                </div>
+              </div>
+              <div class="space-y-1.5">
+                <div class="text-xs font-semibold uppercase text-[var(--muted-foreground)]">Quarantine Compromised Worker</div>
+                <div class="grid grid-cols-3 gap-1.5">
+                  ${WORKER_DEFS.map(w => `<button type="button" data-pickw="${w.id}" class="m9-pickw focus-ring py-2 rounded-lg border text-xs cursor-pointer ${s.chosenFaulty===w.id ? 'bg-[var(--error)] text-white border-[var(--error)] font-semibold' : 'bg-[var(--card)] border-[var(--border)]'}">${w.id}</button>`).join('')}
+                </div>
+              </div>
+            </div>
+            <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[var(--card-border)]">
+              <div class="flex items-center gap-1.5">
+                <span class="text-xs text-[var(--muted-foreground)]">Confidence:</span>
+                ${[0.50, 0.70, 0.85, 0.95].map(v => `<button type="button" data-conf="${v}" class="m9-conf focus-ring text-xs px-2.5 py-1 rounded-lg border cursor-pointer ${s.chosenConf===v ? 'tint-primary text-[var(--primary)] font-semibold' : 'bg-[var(--card)] border-[var(--border)]'}">${Math.round(v*100)}%</button>`).join('')}
+              </div>
+              <button id="m9-submit" type="button" ${!canSubmit ? 'disabled' : ''} class="focus-ring text-xs px-4 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold cursor-pointer disabled:opacity-40">Commit Swarm Decision</button>
+            </div>
+          </div>
+        ` : `
+          <div class="bg-[var(--content)] border border-[var(--border)] rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div class="text-xs space-y-1">
+              <div class="font-semibold ${(s.chosenCore === s.trueCore && s.chosenFaulty === s.faultyWorker) ? 'text-[var(--success)]' : 'text-[var(--warning)]'}">
+                True Fault: <strong>Core-${s.trueCore + 1}</strong> (${s.chosenCore === s.trueCore ? '✓ Caught' : `✗ Picked Core-${s.chosenCore + 1}`}) ·
+                Compromised Worker: <strong>${s.faultyWorker}</strong> (${s.faultMode.replace('_', ' ')}) (${s.chosenFaulty === s.faultyWorker ? '✓ Quarantined' : `✗ Flagged ${s.chosenFaulty}`})
+              </div>
+              <p class="text-[var(--muted-foreground)]">Resolved in ${s.dispatches.length} dispatches. Notice how cross-checking the same core with two workers exposes even a 97%-confident hallucinator.</p>
+            </div>
+            <button id="m9-next" type="button" class="focus-ring shrink-0 text-xs px-4 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold cursor-pointer">${nextLabelAfter('m9')}</button>
+          </div>
+        `}
+      </section>`;
+  }
+
+  function bindM9() {
+    const s = state.m9State;
+    document.querySelectorAll('.m9-w').forEach(b => b.addEventListener('click', () => { s.selectedWorker = b.dataset.w; render(); }));
+    document.querySelectorAll('.m9-core').forEach(b => b.addEventListener('click', () => dispatchWorker(Number(b.dataset.core))));
+    document.querySelectorAll('.m9-pickcore').forEach(b => b.addEventListener('click', () => { s.chosenCore = Number(b.dataset.pickcore); render(); }));
+    document.querySelectorAll('.m9-pickw').forEach(b => b.addEventListener('click', () => { s.chosenFaulty = b.dataset.pickw; render(); }));
+    document.querySelectorAll('.m9-conf').forEach(b => b.addEventListener('click', () => { s.chosenConf = Number(b.dataset.conf); render(); }));
+    document.getElementById('m9-submit')?.addEventListener('click', () => {
+      s.submitted = true;
+      const coreOk = s.chosenCore === s.trueCore;
+      const faultOk = s.chosenFaulty === s.faultyWorker;
+      const brier = Math.pow(s.chosenConf - (coreOk ? 1 : 0), 2);
+      const eff = s.dispatches.length <= 7 ? 1.0 : 0.85;
+      const score = (coreOk ? 50 : 0) + (faultOk ? 35 : 0) + Math.max(0, 1 - brier * 2) * 10 + eff * 5;
+      state.telemetry.m9.predictedCore = s.chosenCore;
+      state.telemetry.m9.flaggedWorker = s.chosenFaulty;
+      state.telemetry.m9.confidence = s.chosenConf;
+      state.telemetry.m9.score = Math.round(score);
+      render();
+    });
+    document.getElementById('m9-next')?.addEventListener('click', () => setStage(nextStageAfter('m9')));
+  }
+
+  // =========================================================================
+  // INTRO & DYNAMIC MULTI-AXIS RESULTS PROFILE
+  // =========================================================================
+  function renderIntro() {
+    return `
+      <section class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-6 space-y-5">
+        <div class="space-y-2">
+          <span class="text-xs font-semibold uppercase tracking-wider text-[var(--primary)]">Unified Reasoning &amp; Swarm Suite v2</span>
+          <h2 class="text-xl font-bold">Choose Your Test-Pilot Track</h2>
+          <p class="text-sm text-[var(--muted-foreground)] leading-relaxed">
+            Combines the 5 deterministic baseline modules, 3 extended reasoning modules (causal confounders, noisy Bayesian updating, zero-shot compositional transfer), and a playable Swarm Coordinator module with partitioned workers and Byzantine fault injection.
+          </p>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          ${Object.values(TRACKS).map(tr => `
+            <button type="button" data-track="${tr.id}" class="track-opt focus-ring text-left p-4 rounded-xl border cursor-pointer transition space-y-1 ${
+              state.selectedTrack === tr.id ? 'tint-primary' : 'bg-[var(--content)] border-[var(--border)] hover:border-[var(--primary)]'
+            }">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-xs font-semibold text-[var(--foreground)]">${tr.title}</span>
+                <span class="text-[11px] font-mono text-[var(--muted-foreground)]">${tr.time}</span>
+              </div>
+              <p class="text-xs text-[var(--muted-foreground)] leading-relaxed">${tr.desc}</p>
+            </button>`).join('')}
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[var(--card-border)]">
+          <span class="text-xs text-[var(--muted-foreground)]">Fresh procedural seed every run · Zero trivia · Copyable JSON telemetry</span>
+          <button id="start-btn" type="button" class="focus-ring px-5 py-2.5 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-sm font-semibold hover:opacity-90 cursor-pointer">
+            Launch Selected Track →
+          </button>
+        </div>
+      </section>`;
+  }
+
+  function renderRadarSvg(axes) {
+    if (axes.length < 3) {
+      return `<div class="p-6 text-center space-y-2">
+        <div class="text-3xl font-bold text-[var(--primary)] font-mono">${axes[0].score}/100</div>
+        <div class="text-xs font-semibold">${axes[0].name}</div>
+        <p class="text-xs text-[var(--muted-foreground)]">Run a 4-module or 9-module track to generate a multi-axis radar profile.</p>
+      </div>`;
+    }
+    const cx = 175, cy = 158, R = 96, n = axes.length;
+    const pt = (i, f) => {
+      const ang = -Math.PI / 2 + (i * 2 * Math.PI) / n;
+      return [cx + R * f * Math.cos(ang), cy + R * f * Math.sin(ang)];
+    };
+    const rings = [0.25, 0.5, 0.75, 1.0].map(f => `<polygon points="${axes.map((_, i) => pt(i, f).join(',')).join(' ')}" fill="none" stroke="var(--border)" stroke-width="1" stroke-dasharray="${f < 1 ? '3,3' : ''}"/>`).join('');
+    const spokes = axes.map((_, i) => { const [x, y] = pt(i, 1); return `<line x1="${cx}" y1="${cy}" x2="${x}" y2="${y}" stroke="var(--border)" stroke-width="1"/>`; }).join('');
+    const dataPts = axes.map((a, i) => pt(i, Math.max(0.08, a.score / 100)).join(',')).join(' ');
+    const dots = axes.map((a, i) => { const [x, y] = pt(i, Math.max(0.08, a.score / 100)); return `<circle cx="${x}" cy="${y}" r="4" fill="var(--primary)" stroke="var(--card)" stroke-width="2"/>`; }).join('');
+    const labels = axes.map((a, i) => {
+      const [x, y] = pt(i, 1.25);
+      const anchor = Math.abs(x - cx) < 14 ? 'middle' : x > cx ? 'start' : 'end';
+      return `<text x="${x}" y="${y}" text-anchor="${anchor}" fill="var(--foreground)" font-size="10.5" font-weight="600">${a.short}</text>
+              <text x="${x}" y="${y + 12}" text-anchor="${anchor}" fill="var(--muted-foreground)" font-size="10" font-family="monospace">${a.score}</text>`;
+    }).join('');
+    return `<svg viewBox="0 0 350 316" class="w-full max-w-[350px] mx-auto" role="img" aria-label="Multi-axis cognitive profile radar chart">${rings}${spokes}<polygon points="${dataPts}" fill="var(--primary)" fill-opacity="0.22" stroke="var(--primary)" stroke-width="2.2"/>${dots}${labels}</svg>`;
+  }
+
+  function buildInBrowserDebrief(t, activeMods) {
+    const findings = [];
+    const flags = [];
+    for (const id of activeMods) {
+      const sc = t[id]?.score;
+      if (typeof sc !== 'number') continue;
+      if (sc >= DEBRIEF_THRESHOLDS.ceiling) flags.push(`Ceiling signal on ${MODULE_META[id].name} (${sc}/100): room to raise procedural difficulty.`);
+      if (sc <= DEBRIEF_THRESHOLDS.floor) flags.push(`Floor signal on ${MODULE_META[id].name} (${sc}/100): inspect UI clarity or step size.`);
+    }
+    if (t.m1a.rounds.length) {
+      const ex3 = t.m1a.rounds.filter(r => r.examplesUsed > 2).length;
+      const ok = t.m1a.rounds.filter(r => r.correct).length;
+      findings.push(`Rule Induction: solved ${ok}/${t.m1a.rounds.length} adaptive grids (${ex3} extra-example request${ex3 === 1 ? '' : 's'}).`);
+    }
+    if (t.m1b.totalTrials) {
+      findings.push(`Rule Shift: ${t.m1b.totalTrials} trials, ${t.m1b.perseverativeErrors} perseverative vs. ${t.m1b.nonPerseverativeErrors} exploratory error(s).`);
+    }
+    if (t.m2.infoGainRatios.length) {
+      const ig = Math.round((t.m2.infoGainRatios.reduce((a, b) => a + b, 0) / t.m2.infoGainRatios.length) * 100);
+      findings.push(`Black-Box Discovery: ${ig}% of Bayesian optimal info gain across ${t.m2.experiments.length} probes (${t.m2.redundantCount} redundant).`);
+    }
+    if (t.m4.items.length) {
+      const bPct = Math.round(t.m4.bias * 100);
+      const stance = Math.abs(t.m4.bias) <= DEBRIEF_THRESHOLDS.biasTolerance ? 'well-calibrated' : (t.m4.bias > 0 ? 'overconfident' : 'underconfident');
+      findings.push(`Calibration Gauntlet: Brier ${t.m4.brier.toFixed(3)} (${stance}, ${bPct >= 0 ? '+' : ''}${bPct}% bias); caught ${Math.round(t.m4.trapAccuracy * 100)}% of underdetermined traps.`);
+    }
+    if (t.m6.rounds.length) {
+      const avgIv = (t.m6.rounds.reduce((a, r) => a + r.interventionsUsed, 0) / t.m6.rounds.length).toFixed(1);
+      const cfOk = t.m6.rounds.filter(r => r.cfOk).length;
+      findings.push(`Causal Lab: ${cfOk}/${t.m6.rounds.length} counterfactuals right using ${avgIv} interventions/system.`);
+    }
+    if (t.m7.rounds.length) {
+      const errPts = Math.round((t.m7.rounds.reduce((a, r) => a + r.bayesErr, 0) / t.m7.rounds.length) * 100);
+      const avgCr = (t.m7.rounds.reduce((a, r) => a + r.creditsSpent, 0) / t.m7.rounds.length).toFixed(1);
+      findings.push(`Bayesian Diagnosis: mean ${errPts} percentage-point gap from exact Bayes at ${avgCr} credits/round.`);
+    }
+    if (t.m8.rounds.length) {
+      const ok = t.m8.rounds.filter(r => r.correct).length;
+      findings.push(`Compositional Transfer: ${ok}/${t.m8.rounds.length} exact zero-shot compositions.`);
+    }
+    if (t.m9.score !== null) {
+      const cOk = t.m9.predictedCore === t.m9.trueCore;
+      const fOk = t.m9.flaggedWorker === t.m9.faultyWorker;
+      findings.push(`Swarm Coordinator: root cause ${cOk ? 'identified' : 'missed'}, Byzantine worker (${t.m9.faultyWorker}, ${t.m9.faultMode.replace('_', ' ')}) ${fOk ? 'quarantined' : 'missed'} in ${t.m9.dispatches.length} dispatches.`);
+    }
+    return { findings, flags };
+  }
+
+  function renderResults() {
+    const t = state.telemetry;
+    const axes = state.activeModules
+      .filter(id => t[id].score !== null)
+      .map(id => ({ key: id, short: MODULE_META[id].short, name: MODULE_META[id].name, score: t[id].score }));
+    const sorted = axes.slice().sort((a, b) => b.score - a.score);
+    const debrief = buildInBrowserDebrief(t, state.activeModules);
+    const elapsedSec = Math.round((Date.now() - state.startedAt) / 1000);
+    const elapsedStr = `${Math.floor(elapsedSec / 60)}m ${elapsedSec % 60}s`;
+
+    return `
+      <section class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-6 space-y-6">
+        <div class="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-[var(--card-border)]">
+          <div>
+            <span class="text-xs font-semibold uppercase tracking-wider text-[var(--primary)]">Session Complete · ${elapsedStr} · ${TRACKS[state.selectedTrack].title}</span>
+            <h2 class="text-xl font-bold mt-0.5">Cognitive &amp; Swarm Capability Profile</h2>
+          </div>
+          <div class="flex items-center gap-2">
+            <button id="copy-json" type="button" class="focus-ring text-xs px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--content)] cursor-pointer">Copy Telemetry JSON</button>
+            <button id="play-again" type="button" class="focus-ring text-xs px-3.5 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold cursor-pointer">New Track / Seed</button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-6 items-center">
+          <div class="bg-[var(--content)] border border-[var(--border)] rounded-xl p-4">${renderRadarSvg(axes)}</div>
+          <div class="space-y-3">
+            ${axes.length > 1 ? `
+              <div class="bg-[var(--content)] border border-[var(--border)] rounded-xl p-4 text-xs space-y-1">
+                <div><strong>Strongest axis:</strong> <span class="text-[var(--primary)] font-semibold">${sorted[0].name} (${sorted[0].score}/100)</span></div>
+                <div><strong>Stretch axis:</strong> <span class="font-semibold">${sorted[sorted.length - 1].name} (${sorted[sorted.length - 1].score}/100)</span></div>
+              </div>
+            ` : ''}
+            <div class="space-y-2">
+              ${axes.map(a => `
+                <div class="space-y-1">
+                  <div class="flex justify-between text-xs"><span class="font-medium">${a.name}</span><span class="font-mono text-[var(--muted-foreground)]">${a.score} / 100</span></div>
+                  <div class="h-2 rounded-full bg-[var(--content)] border border-[var(--border)] overflow-hidden"><div class="h-full rounded-full bg-[var(--primary)]" style="width:${a.score}%"></div></div>
+                </div>`).join('')}
+            </div>
+          </div>
+        </div>
+
+        <!-- In-Browser Behavioral Debrief & Calibration Flags -->
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div class="bg-[var(--content)] border border-[var(--border)] rounded-xl p-4 space-y-2">
+            <div class="text-xs font-semibold uppercase tracking-wide text-[var(--primary)]">Behavioral Debrief</div>
+            <ul class="space-y-1.5 text-xs text-[var(--muted-foreground)] leading-relaxed list-disc pl-4">
+              ${debrief.findings.map(f => `<li>${f}</li>`).join('')}
+            </ul>
+          </div>
+          <div class="bg-[var(--content)] border border-[var(--border)] rounded-xl p-4 space-y-2">
+            <div class="text-xs font-semibold uppercase tracking-wide text-[var(--primary)]">Difficulty Calibration Flags</div>
+            ${debrief.flags.length ? `
+              <ul class="space-y-1.5 text-xs text-[var(--warning)] leading-relaxed list-disc pl-4">
+                ${debrief.flags.map(fl => `<li>${fl}</li>`).join('')}
+              </ul>
+            ` : `<p class="text-xs text-[var(--muted-foreground)] leading-relaxed">All completed axes fell inside the healthy 26–94 discrimination band (no ceiling or floor flags triggered).</p>`}
+          </div>
+        </div>
+
+        <div class="text-xs text-[var(--muted-foreground)] pt-2 border-t border-[var(--card-border)] leading-relaxed">
+          <strong>Prototype Note:</strong> Scores reflect criterion-referenced efficiency and calibration on this procedural seed—not norm-referenced population percentiles. For programmatic multi-agent LLM evaluations (N=1 vs. N=3 vs. N=5), run the paired Python harness via <code class="font-mono">py -m reasoning_eval</code>.
+        </div>
+      </section>`;
+  }
+
+  // =========================================================================
+  // MAIN ROUTER
+  // =========================================================================
+  function render() {
+    renderStepper();
+    const el = document.getElementById('stage');
+    if (state.stage === 'intro') {
+      el.innerHTML = renderIntro();
+      document.querySelectorAll('.track-opt').forEach(b => b.addEventListener('click', () => {
+        state.selectedTrack = b.dataset.track;
+        state.expressMode = Boolean(TRACKS[state.selectedTrack].express);
+        state.activeModules = TRACKS[state.selectedTrack].modules.slice();
+        render();
+      }));
+      document.getElementById('start-btn')?.addEventListener('click', () => setStage(state.activeModules[0]));
+    } else if (state.stage === 'm1a') { el.innerHTML = renderM1A(); bindM1A(); }
+    else if (state.stage === 'm1b') { el.innerHTML = renderM1B(); bindM1B(); }
+    else if (state.stage === 'm2')  { el.innerHTML = renderM2();  bindM2(); }
+    else if (state.stage === 'm3')  { el.innerHTML = renderM3();  bindM3(); }
+    else if (state.stage === 'm4')  { el.innerHTML = renderM4();  bindM4(); }
+    else if (state.stage === 'm6')  { el.innerHTML = renderM6();  bindM6(); }
+    else if (state.stage === 'm7')  { el.innerHTML = renderM7();  bindM7(); }
+    else if (state.stage === 'm8')  { el.innerHTML = renderM8();  bindM8(); }
+    else if (state.stage === 'm9')  { el.innerHTML = renderM9();  bindM9(); }
+    else if (state.stage === 'results') {
+      el.innerHTML = renderResults();
+      document.getElementById('play-again')?.addEventListener('click', () => initSession(undefined, state.selectedTrack));
+      document.getElementById('copy-json')?.addEventListener('click', e => {
+        const payload = JSON.stringify({ seed: state.seed, track: state.selectedTrack, telemetry: state.telemetry }, null, 2);
+        navigator.clipboard?.writeText(payload).then(() => {
+          e.target.textContent = '✓ Copied JSON';
+          setTimeout(() => { e.target.textContent = 'Copy Telemetry JSON'; }, 1800);
+        });
+      });
+    }
+  }
+
+  document.getElementById('restart-btn').addEventListener('click', () => initSession(undefined, state.selectedTrack));
+  window.addEventListener('themechange', render);
+  initSession();
+})();
+</script>
+</body>
+</html>

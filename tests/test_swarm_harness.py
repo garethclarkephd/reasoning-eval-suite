@@ -25,13 +25,15 @@ from reasoning_eval.llm_adapter import (
     run_llm_fault_aggregation,
 )
 from reasoning_eval.microworld import (
+    ABLATION_CONFIGS,
     CoupledMicroWorldEnv,
     StressConfig,
     format_ablation_table,
     run_coupled_ablation,
+    run_coupled_microworld,
 )
 from reasoning_eval.runner import format_report_table, report_to_json, run_benchmark
-from reasoning_eval.types import CostBudget, CostLedger
+from reasoning_eval.types import CostBudget, CostLedger, mean_ci95
 
 
 def test_causal_hypothesis_space_has_30_unique_truth_tables() -> None:
@@ -131,7 +133,8 @@ def test_llm_adapter_dry_run_cache_and_budget_guard(tmp_path: Path) -> None:
     p2 = GeminiSwarmPolicy(model="example-worker-model", cache_path=cache_file, client=fake_client)
     r2 = run_llm_fault_aggregation(seed=502, policy=p2, num_agents=3)
     assert len(calls) == 1
-    assert r2.details["llm_tokens"] == 0
+    assert r2.details["llm_tokens"] == 210
+    assert r2.details["billed_llm_tokens"] == 0
 
     # 3. Hard budget ceiling halts cleanly without raising unhandled error
     tight = GeminiSwarmPolicy(
@@ -173,7 +176,8 @@ def test_llm_coupled_microworld_and_ablation(tmp_path: Path) -> None:
     p2 = GeminiSwarmPolicy(model="example-worker-model", cache_path=cache_file, client=fake_client)
     r2 = run_llm_coupled_microworld(seed=601, policy=p2, num_agents=3)
     assert len(coupled_calls) == 1
-    assert r2.details["llm_tokens"] == 0
+    assert r2.details["llm_tokens"] == 185
+    assert r2.details["billed_llm_tokens"] == 0
 
 
 def test_heterogeneous_coordinator_worker_routing(tmp_path: Path) -> None:
@@ -271,6 +275,105 @@ def test_fixed_model_topology_ablation_modes(tmp_path: Path) -> None:
     assert res.details["predicted_graph"] == "y_to_x"
     assert res.details["flagged_worker"] is None
     assert res.fault_detected is False
+
+
+def test_microworld_interventions_only_move_causal_descendants() -> None:
+    descendants = {
+        "x_to_y": {"x": "xy", "y": "y", "z": "z"},
+        "y_to_x": {"x": "x", "y": "xy", "z": "z"},
+        "z_confounds": {"x": "x", "y": "y", "z": "xyz"},
+    }
+    for graph, by_node in descendants.items():
+        env = CoupledMicroWorldEnv(seed=1)
+        env.causal_graph = graph
+        for node, moved in by_node.items():
+            for value in (0, 1):
+                out = env.intervene_causal("w0", node, value, CostLedger(), CostBudget())
+                assert out == {n: value if n in moved else 1 - value for n in "xyz"}, (graph, node, value)
+
+
+def test_reference_verifier_identifies_every_causal_graph() -> None:
+    seen = set()
+    for seed in range(101, 126):
+        d = run_coupled_microworld(seed, "evidence_verifier", 3, CostBudget()).details
+        seen.add(d["true_graph"])
+        assert d["predicted_graph"] == d["true_graph"], seed
+    assert seen == {"x_to_y", "y_to_x", "z_confounds"}
+
+
+def test_ablation_conditions_share_all_other_seeded_draws() -> None:
+    def fingerprint(env: CoupledMicroWorldEnv) -> tuple[object, ...]:
+        return env.initial_fault, env.rng.getstate()
+
+    for seed in range(101, 126):
+        full = CoupledMicroWorldEnv(seed, 3)
+        for cfg in ABLATION_CONFIGS:
+            env = CoupledMicroWorldEnv(seed, 3, cfg)
+            assert fingerprint(env) == fingerprint(full), (seed, cfg.name)
+            if cfg.enable_byzantine:
+                assert env.faulty_worker == full.faulty_worker
+            if cfg.enable_confounder:
+                assert env.causal_graph == full.causal_graph
+
+
+def _scripted_client(requests: list[dict[str, object]], tokens: int = 700) -> SimpleNamespace:
+    """Fake Interactions client that answers each prompt with the dry-run policy."""
+    scripted = GeminiSwarmPolicy(dry_run=True)
+
+    def create(**kwargs: object) -> object:
+        requests.append(kwargs)
+        p = json.loads(str(kwargs["input"]))
+        action = scripted._dry_run_coupled_decide(
+            {**p["observation"], "worker_id": p["worker_id"], **p["remaining_budget"]}
+        )
+        return SimpleNamespace(output_text=json.dumps(action), usage=SimpleNamespace(total_tokens=tokens))
+
+    return SimpleNamespace(interactions=SimpleNamespace(create=create))
+
+
+def test_llm_prompts_do_not_reveal_ablation_condition() -> None:
+    for mode in ("solo", "naive_majority", "evidence_verifier"):
+        requests: list[dict[str, object]] = []
+        run_llm_coupled_ablation([101, 102], dry_run=False, client=_scripted_client(requests), topology_mode=mode)
+        text = json.dumps(requests)
+        assert requests
+        for leak in [cfg.name for cfg in ABLATION_CONFIGS] + ["nominal_acc"]:
+            assert leak not in text, (mode, leak)
+
+
+def test_replay_cache_reproduces_a_run_without_billing(tmp_path: Path) -> None:
+    cache = tmp_path / "replay.json"
+    for mode, coordinator in (("solo", None), ("naive_majority", None), ("evidence_verifier", "example-coordinator-model")):
+        reports, billed = [], []
+        for _ in range(2):
+            requests: list[dict[str, object]] = []
+            reports.append(
+                run_llm_coupled_ablation(
+                    [101, 102, 103],
+                    dry_run=False,
+                    client=_scripted_client(requests),
+                    cache_path=cache,
+                    topology_mode=mode,
+                    coordinator_model=coordinator,
+                )
+            )
+            billed.append(len(requests))
+        first, replay = reports
+        # Every trial samples its own responses: nothing is shared across seeds or conditions.
+        assert billed == [first["total_llm_calls"], 0], mode
+        assert first["billed_llm_calls"] == first["total_llm_calls"]
+        assert replay["billed_llm_calls"] == replay["billed_llm_tokens"] == 0
+        for key in ("conditions", "stressor_attribution_delta", "total_llm_calls", "total_llm_tokens"):
+            assert replay[key] == first[key], (mode, key)
+
+
+def test_mean_ci95_and_paired_ablation_intervals() -> None:
+    assert mean_ci95([0.5]) is None
+    assert mean_ci95([1.0, 1.0, 1.0]) == 0.0
+    assert mean_ci95([0.0, 1.0] * 50) == 0.0985  # 1.96 * sample sd / sqrt(100)
+    ab = run_coupled_ablation(seeds=range(101, 126))
+    assert set(ab["stressor_attribution_ci95"]) == set(ab["stressor_attribution_delta"])
+    assert ab["conditions"]["full_coupled"]["accuracy_ci95"] > 0
 
 
 def test_debrief_analyzer_extracts_flags_and_diagnostics() -> None:

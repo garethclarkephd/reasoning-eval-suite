@@ -36,16 +36,20 @@ def format_comparison_markdown(reports: list[dict[str, Any]], seeds: list[int]) 
         "| Topology | Agents | Full Solve | Full Acc | Mean Cost | Noise Delta | Confounder Delta | Drift Delta | Byzantine Delta | LLM Calls | LLM Tokens |",
         "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
+    def pm(text: str, ci: float | None) -> str:
+        return text + (f" (+/-{ci:.3f})" if ci is not None else "")
+
     for rep in reports:
         full = rep["conditions"]["full_coupled"]
-        attr = rep["stressor_attribution_delta"]
+        cis = rep["stressor_attribution_ci95"]
+        attr = {k: pm(f"{v:+.3f}", cis[k]) for k, v in rep["stressor_attribution_delta"].items()}
         calls = rep.get("total_llm_calls", "-")
         tokens = rep.get("total_llm_tokens", "-")
         lines.append(
             f"| `{rep['topology']}` | {rep['num_agents']} | {full['solve_rate']:.2f} | "
-            f"{full['mean_accuracy']:.3f} | {full['mean_cost']:.2f} | "
-            f"{attr['noise']:+.3f} | {attr['confounder']:+.3f} | "
-            f"{attr['drift']:+.3f} | {attr['byzantine']:+.3f} | {calls} | {tokens} |"
+            f"{pm(format(full['mean_accuracy'], '.3f'), full['accuracy_ci95'])} | {full['mean_cost']:.2f} | "
+            f"{attr['noise']} | {attr['confounder']} | "
+            f"{attr['drift']} | {attr['byzantine']} | {calls} | {tokens} |"
         )
     return "\n".join(lines)
 

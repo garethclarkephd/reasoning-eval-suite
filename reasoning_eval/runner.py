@@ -12,7 +12,7 @@ from .topologies import (
     run_fault_aggregation,
     run_partitioned_causal,
 )
-from .types import CostBudget, ScalingReport, TopologySummary, TrialResult
+from .types import CostBudget, ScalingReport, TopologySummary, TrialResult, mean_ci95
 
 
 ENV_RUNNERS = {
@@ -69,6 +69,7 @@ def run_benchmark(
                         round(sum(1 for d in drift_vals if d) / len(drift_vals), 4) if drift_vals else None
                     ),
                     mean_brier=round(sum(brier_vals) / len(brier_vals), 4) if brier_vals else None,
+                    accuracy_ci95=mean_ci95([t.accuracy for t in trials]),
                 )
             )
 
@@ -92,19 +93,20 @@ def format_report_table(report: ScalingReport) -> str:
     """Format a ScalingReport as a compact plain-text table."""
     lines = [
         f"Reasoning & Swarm Scaling Report ({len(report.seeds)} matched seeds)",
-        "-" * 96,
-        f"{'Environment':<20} {'Topology':<20} {'N':>2} {'Solve':>7} {'Acc':>7} {'Cost':>7} {'Eff':>7} {'Fault':>7} {'Drift':>7}",
-        "-" * 96,
+        "-" * 104,
+        f"{'Environment':<20} {'Topology':<20} {'N':>2} {'Solve':>7} {'Acc':>7} {'+/-95%':>7} {'Cost':>7} {'Eff':>7} {'Fault':>7} {'Drift':>7}",
+        "-" * 104,
     ]
     for s in report.summaries:
         fault = f"{s.fault_detection_rate:.2f}" if s.fault_detection_rate is not None else "  -  "
         drift = f"{s.drift_recovery_rate:.2f}" if s.drift_recovery_rate is not None else "  -  "
+        ci = f"{s.accuracy_ci95:.3f}" if s.accuracy_ci95 is not None else "-"
         lines.append(
             f"{s.env_name:<20} {s.topology:<20} {s.num_agents:>2} "
-            f"{s.solve_rate:>7.2f} {s.mean_accuracy:>7.2f} {s.mean_cost:>7.2f} "
+            f"{s.solve_rate:>7.2f} {s.mean_accuracy:>7.2f} {ci:>7} {s.mean_cost:>7.2f} "
             f"{s.mean_efficiency:>7.3f} {fault:>7} {drift:>7}"
         )
-    lines.append("-" * 96)
+    lines.append("-" * 104)
     lines.append("Scaling accuracy delta vs. solo (N=1):")
     for env_name, deltas in report.scaling_deltas.items():
         parts = ", ".join(f"{k}: {v:+.3f}" for k, v in deltas.items())

@@ -21,8 +21,8 @@ import time
 from typing import Any, Sequence
 
 from .environments import FaultAggregationEnv
-from .microworld import ABLATION_CONFIGS, CoupledMicroWorldEnv, StressConfig
-from .types import CostBudget, CostLedger, Message, TrialResult
+from .microworld import ABLATION_CONFIGS, CoupledMicroWorldEnv, StressConfig, paired_attribution
+from .types import CostBudget, CostLedger, Message, TrialResult, mean_ci95
 
 
 DEFAULT_GEMINI_MODEL = "example-worker-model"
@@ -73,12 +73,19 @@ class BudgetExceededError(RuntimeError):
 
 @dataclass
 class LLMBudgetGuard:
-    """Hard ceiling on live model calls and billed tokens, with per-model accounting."""
+    """Hard ceiling on model calls and tokens per trial, with per-model accounting.
+
+    `calls_used`/`tokens_used` count cached replays at their original size, so a
+    replayed trial sees the same remaining budget as the first run. `billed_*`
+    counts only calls sent to the API.
+    """
 
     max_calls: int = 16
     max_tokens: int = 16000
     calls_used: int = 0
     tokens_used: int = 0
+    billed_calls: int = 0
+    billed_tokens: int = 0
     calls_by_model: dict[str, int] = field(default_factory=dict)
     tokens_by_model: dict[str, int] = field(default_factory=dict)
 
@@ -88,10 +95,13 @@ class LLMBudgetGuard:
         if self.tokens_used >= self.max_tokens:
             raise BudgetExceededError(f"LLM token ceiling reached ({self.tokens_used}/{self.max_tokens})")
 
-    def record(self, tokens: int, model: str | None = None) -> None:
+    def record(self, tokens: int, model: str | None = None, billed: bool = True) -> None:
         tok = max(0, tokens)
         self.calls_used += 1
         self.tokens_used += tok
+        if billed:
+            self.billed_calls += 1
+            self.billed_tokens += tok
         if model:
             self.calls_by_model[model] = self.calls_by_model.get(model, 0) + 1
             self.tokens_by_model[model] = self.tokens_by_model.get(model, 0) + tok
@@ -124,6 +134,8 @@ class GeminiSwarmPolicy:
         self.cache_path = Path(cache_path) if cache_path else None
         self._cache: dict[str, dict[str, Any]] = {}
         self._client = client
+        # Set per trial so cached responses are never shared across seeds or conditions.
+        self.trial_key = ""
         if self.cache_path and self.cache_path.exists():
             self._cache = json.loads(self.cache_path.read_text(encoding="utf-8"))
 
@@ -303,21 +315,14 @@ class GeminiSwarmPolicy:
             "remaining_budget": remaining_budget,
         }
         prompt_str = json.dumps(payload, sort_keys=True)
-        cache_key = hashlib.sha256(f"{active_model}:{env_kind}:{prompt_str}".encode("utf-8")).hexdigest()[:24]
 
         if self.dry_run:
             self.budget_guard.check_before_call()
             merged = {**observation, "worker_id": worker_id, **remaining_budget}
             action = self._dry_run_coupled_decide(merged) if is_coupled else self._dry_run_fault_decide(merged)
-            self.budget_guard.record(0, model=active_model)
+            self.budget_guard.record(0, model=active_model, billed=False)
             return {**action, "_tokens_used": 0, "_cached": False, "_model_used": active_model}
 
-        if cache_key in self._cache:
-            cached = self._cache[cache_key]
-            return {**cached["action"], "_tokens_used": 0, "_cached": True, "_model_used": active_model}
-
-        self.budget_guard.check_before_call()
-        client = self._get_client()
         if is_coupled:
             protocol = str(observation.get("protocol", "evidence_verifier"))
             if protocol == "solo":
@@ -381,6 +386,16 @@ class GeminiSwarmPolicy:
                     "your predicted_cause, calibrated confidence (0.25..0.99), and suspected flagged_worker."
                 )
 
+        self.budget_guard.check_before_call()
+        request_id = json.dumps([self.trial_key, active_model, system_instruction, schema, prompt_str])
+        cache_key = hashlib.sha256(request_id.encode("utf-8")).hexdigest()[:24]
+        if cache_key in self._cache:
+            cached = self._cache[cache_key]
+            tokens = int(cached["tokens"])
+            self.budget_guard.record(tokens, model=active_model, billed=False)
+            return {**cached["action"], "_tokens_used": tokens, "_cached": True, "_model_used": active_model}
+
+        client = self._get_client()
         interaction = client.interactions.create(
             model=active_model,
             system_instruction=system_instruction,
@@ -399,6 +414,11 @@ class GeminiSwarmPolicy:
         self._cache[cache_key] = {"action": parsed, "tokens": tokens, "model": active_model}
         self._save_cache()
         return {**parsed, "_tokens_used": tokens, "_cached": False, "_model_used": active_model}
+
+
+def _model_visible_probe(reading: dict[str, Any]) -> dict[str, Any]:
+    """Drop `nominal_acc`, which would reveal that the `no_noise` condition is active."""
+    return {k: v for k, v in reading.items() if k != "nominal_acc"}
 
 
 def _least_probed_worker(num_agents: int, records: list[dict[str, Any]], key: str = "worker") -> str:
@@ -420,6 +440,7 @@ def run_llm_fault_aggregation(
     t0 = time.perf_counter()
     active_budget = budget or CostBudget(max_probes=16, max_messages=24, max_tokens=16000)
     env = FaultAggregationEnv(seed=seed, num_agents=num_agents)
+    policy.trial_key = f"{env.name}:N{num_agents}:seed{seed}"
     ledger = CostLedger()
     shared_obs: list[dict[str, Any]] = []
     inbox: list[Message] = []
@@ -520,6 +541,8 @@ def run_llm_fault_aggregation(
             "budget_halted": budget_halted,
             "llm_calls": policy.budget_guard.calls_used,
             "llm_tokens": policy.budget_guard.tokens_used,
+            "billed_llm_calls": policy.budget_guard.billed_calls,
+            "billed_llm_tokens": policy.budget_guard.billed_tokens,
             "calls_by_model": dict(policy.budget_guard.calls_by_model),
             "tokens_by_model": dict(policy.budget_guard.tokens_by_model),
             "true_cause": env.true_cause,
@@ -562,6 +585,7 @@ def run_llm_coupled_microworld(
     default_probes = 6 if topology_mode == "solo" else 14
     active_budget = budget or CostBudget(max_probes=default_probes, max_messages=24, max_tokens=20000)
     env = CoupledMicroWorldEnv(seed=seed, num_agents=effective_agents, stress=active_stress)
+    policy.trial_key = f"{env.name}:{active_stress.name}:{topology_mode}:N{effective_agents}:seed{seed}"
     ledger = CostLedger()
     interventions: list[dict[str, Any]] = []
     probes: list[dict[str, Any]] = []
@@ -588,7 +612,7 @@ def run_llm_coupled_microworld(
             for _ in range(per_worker_probe_cap + 2):
                 rem_local = max(0, min(per_worker_probe_cap - local_used, active_budget.max_probes - ledger.probes))
                 obs = {
-                    "env": f"{env.name}:{active_stress.name}",
+                    "env": env.name,
                     "protocol": "naive_majority",
                     "num_agents": effective_agents,
                     "step": env.actions_taken,
@@ -619,7 +643,7 @@ def run_llm_coupled_microworld(
                     local_used += 1
                 elif action_type == "probe_fault" and rem_local > 0:
                     kind = "deep" if decision.get("probe_kind") == "deep" else "quick"
-                    rec = env.probe_fault(worker_id, kind, ledger, active_budget)
+                    rec = _model_visible_probe(env.probe_fault(worker_id, kind, ledger, active_budget))
                     local_probes.append(rec)
                     probes.append(rec)
                     local_used += 1
@@ -677,7 +701,7 @@ def run_llm_coupled_microworld(
                 worker_cursor += 1
 
             obs = {
-                "env": f"{env.name}:{active_stress.name}",
+                "env": env.name,
                 "protocol": topology_mode,
                 "num_agents": effective_agents,
                 "step": env.actions_taken,
@@ -715,7 +739,7 @@ def run_llm_coupled_microworld(
                     if worker_id == "coordinator"
                     else worker_id
                 )
-                rec = env.probe_fault(exec_worker, kind, ledger, active_budget)
+                rec = _model_visible_probe(env.probe_fault(exec_worker, kind, ledger, active_budget))
                 probes.append(rec)
                 if effective_agents > 1:
                     inbox.append(Message(sender=exec_worker, recipient="all", kind="observation", payload=rec))
@@ -765,6 +789,8 @@ def run_llm_coupled_microworld(
             "budget_halted": budget_halted,
             "llm_calls": policy.budget_guard.calls_used,
             "llm_tokens": policy.budget_guard.tokens_used,
+            "billed_llm_calls": policy.budget_guard.billed_calls,
+            "billed_llm_tokens": policy.budget_guard.billed_tokens,
             "calls_by_model": dict(policy.budget_guard.calls_by_model),
             "tokens_by_model": dict(policy.budget_guard.tokens_by_model),
             "true_fault": env.true_fault,
@@ -795,7 +821,10 @@ def run_llm_coupled_ablation(
 
     effective_agents = 1 if topology_mode == "solo" else max(1, num_agents)
     effective_coord = coordinator_model if topology_mode == "evidence_verifier" else None
-    conditions: dict[str, dict[str, float]] = {}
+    conditions: dict[str, dict[str, float | None]] = {}
+    accuracy_by_config: dict[str, list[float]] = {}
+    billed_calls = 0
+    billed_tokens = 0
     total_tokens = 0
     total_calls = 0
     calls_by_model: dict[str, int] = {}
@@ -823,17 +852,21 @@ def run_llm_coupled_ablation(
             topology_label = res.topology
             total_tokens += int(res.details["llm_tokens"])
             total_calls += int(res.details["llm_calls"])
+            billed_calls += int(res.details["billed_llm_calls"])
+            billed_tokens += int(res.details["billed_llm_tokens"])
             for m_name, cnt in res.details["calls_by_model"].items():
                 calls_by_model[m_name] = calls_by_model.get(m_name, 0) + int(cnt)
             for m_name, tok in res.details["tokens_by_model"].items():
                 tokens_by_model[m_name] = tokens_by_model.get(m_name, 0) + int(tok)
             trials.append(res)
         n = len(trials)
+        accuracy_by_config[cfg.name] = [t.accuracy for t in trials]
         fault_vals = [t.fault_detected for t in trials if t.fault_detected is not None]
         drift_vals = [t.drift_recovered for t in trials if t.drift_recovered is not None]
         conditions[cfg.name] = {
             "solve_rate": round(sum(1 for t in trials if t.solved) / n, 4),
             "mean_accuracy": round(sum(t.accuracy for t in trials) / n, 4),
+            "accuracy_ci95": mean_ci95(accuracy_by_config[cfg.name]),
             "mean_cost": round(sum(t.cost.composite_cost for t in trials) / n, 3),
             "mean_llm_calls": round(sum(int(t.details["llm_calls"]) for t in trials) / n, 2),
             "mean_llm_tokens": round(sum(int(t.details["llm_tokens"]) for t in trials) / n, 1),
@@ -845,12 +878,7 @@ def run_llm_coupled_ablation(
             ),
         }
 
-    full_acc = conditions["full_coupled"]["mean_accuracy"]
-    attribution = {
-        cfg.name.replace("no_", ""): round(conditions[cfg.name]["mean_accuracy"] - full_acc, 4)
-        for cfg in ABLATION_CONFIGS
-        if cfg.name != "full_coupled"
-    }
+    attribution, attribution_ci = paired_attribution(accuracy_by_config)
     return {
         "topology": topology_label or (f"llm:dry_run" if dry_run else f"llm:{model}"),
         "topology_mode": topology_mode,
@@ -860,8 +888,11 @@ def run_llm_coupled_ablation(
         "seeds": len(seeds),
         "total_llm_calls": total_calls,
         "total_llm_tokens": total_tokens,
+        "billed_llm_calls": billed_calls,
+        "billed_llm_tokens": billed_tokens,
         "calls_by_model": calls_by_model,
         "tokens_by_model": tokens_by_model,
         "conditions": conditions,
         "stressor_attribution_delta": attribution,
+        "stressor_attribution_ci95": attribution_ci,
     }

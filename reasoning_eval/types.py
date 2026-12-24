@@ -3,7 +3,18 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+import math
+from typing import Any, Protocol, Sequence
+
+
+def mean_ci95(values: Sequence[float]) -> float | None:
+    """Half-width of the normal-approximation 95% interval on the mean (None below 2 values)."""
+    n = len(values)
+    if n < 2:
+        return None
+    mean = sum(values) / n
+    variance = sum((v - mean) ** 2 for v in values) / (n - 1)
+    return round(1.96 * math.sqrt(variance / n), 4)
 
 
 @dataclass(frozen=True)
@@ -88,6 +99,7 @@ class TopologySummary:
     fault_detection_rate: float | None = None
     drift_recovery_rate: float | None = None
     mean_brier: float | None = None
+    accuracy_ci95: float | None = None
 
 
 @dataclass

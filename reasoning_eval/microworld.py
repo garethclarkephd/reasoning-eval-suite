@@ -13,7 +13,7 @@ import random
 import time
 from typing import Sequence
 
-from .types import CostBudget, CostLedger, TrialResult
+from .types import CostBudget, CostLedger, TrialResult, mean_ci95
 
 
 @dataclass(frozen=True)
@@ -36,6 +36,14 @@ ABLATION_CONFIGS: tuple[StressConfig, ...] = (
 )
 
 
+# Nodes that follow a clamp on each node; every other node rests at the opposite value.
+CAUSAL_DESCENDANTS: dict[str, dict[str, str]] = {
+    "x_to_y": {"x": "xy", "y": "y", "z": "z"},
+    "y_to_x": {"x": "x", "y": "xy", "z": "z"},
+    "z_confounds": {"x": "x", "y": "y", "z": "xyz"},
+}
+
+
 class CoupledMicroWorldEnv:
     """Integrated diagnostic micro-world combining four simultaneous stressors.
 
@@ -49,6 +57,9 @@ class CoupledMicroWorldEnv:
     - When `enable_drift` is True, the active fault flips after 2 actions.
     - When `enable_byzantine` is True and `num_agents >= 3`, one worker's
       readings are secretly inverted.
+
+    Every seeded draw is made whether or not its stressor is enabled, so ablation
+    conditions on one seed differ only in the stressor that was removed.
     """
 
     name = "coupled_microworld"
@@ -61,14 +72,13 @@ class CoupledMicroWorldEnv:
 
         self.true_fault = self.rng.choice([0, 1])
         self.initial_fault = self.true_fault
-        if self.stress.enable_confounder:
-            self.causal_graph = self.rng.choice(["x_to_y", "y_to_x", "z_confounds"])
-        else:
-            self.causal_graph = "x_to_y"
+        drawn_graph = self.rng.choice(["x_to_y", "y_to_x", "z_confounds"])
+        self.causal_graph = drawn_graph if self.stress.enable_confounder else "x_to_y"
 
         self.faulty_worker: str | None = None
-        if self.stress.enable_byzantine and self.num_agents >= 3:
-            self.faulty_worker = f"w{self.rng.randrange(self.num_agents)}"
+        if self.num_agents >= 3:
+            drawn_worker = f"w{self.rng.randrange(self.num_agents)}"
+            self.faulty_worker = drawn_worker if self.stress.enable_byzantine else None
 
         self.actions_taken = 0
         self.drifted = False
@@ -116,18 +126,8 @@ class CoupledMicroWorldEnv:
         ledger.record_probe(token_cost=110)
         self.actions_taken += 1
 
-        if self.causal_graph == "x_to_y":
-            out = {"x": value, "y": value, "z": 0} if node == "x" else {"x": 1 - value, "y": value, "z": 0}
-        elif self.causal_graph == "y_to_x":
-            out = {"x": value, "y": 1 - value, "z": 0} if node == "x" else {"x": value, "y": value, "z": 0}
-        else:
-            # z_confounds: clamping x or y breaks correlation; clamping z drives both
-            if node == "z":
-                out = {"x": value, "y": value, "z": value}
-            elif node == "x":
-                out = {"x": value, "y": 1 - value, "z": 1 - value}
-            else:
-                out = {"x": 1 - value, "y": value, "z": 1 - value}
+        moved = CAUSAL_DESCENDANTS[self.causal_graph][node]
+        out = {n: value if n in moved else 1 - value for n in "xyz"}
 
         self._maybe_drift()
         return out
@@ -151,6 +151,23 @@ class CoupledMicroWorldEnv:
             solved = fault_ok and graph_ok
         drift_rec = (fault_ok and self.drifted) if self.stress.enable_drift else None
         return solved, round(acc, 4), byz_ok, drift_rec
+
+
+def paired_attribution(
+    accuracy_by_config: dict[str, list[float]],
+) -> tuple[dict[str, float], dict[str, float | None]]:
+    """Return per-stressor accuracy gains over `full_coupled` and their paired 95% half-widths."""
+    full = accuracy_by_config["full_coupled"]
+    deltas: dict[str, float] = {}
+    intervals: dict[str, float | None] = {}
+    for name, accs in accuracy_by_config.items():
+        if name == "full_coupled":
+            continue
+        diffs = [a - f for a, f in zip(accs, full, strict=True)]
+        stressor = name.replace("no_", "")
+        deltas[stressor] = round(sum(diffs) / len(diffs), 4)
+        intervals[stressor] = mean_ci95(diffs)
+    return deltas, intervals
 
 
 def run_coupled_microworld(
@@ -276,7 +293,8 @@ def run_coupled_ablation(
 ) -> dict[str, object]:
     """Run leave-one-out stressor ablation and return per-stressor attribution deltas."""
     active_budget = budget or CostBudget()
-    results_by_config: dict[str, dict[str, float]] = {}
+    results_by_config: dict[str, dict[str, float | None]] = {}
+    accuracy_by_config: dict[str, list[float]] = {}
 
     for cfg in ABLATION_CONFIGS:
         trials = [
@@ -284,41 +302,43 @@ def run_coupled_ablation(
             for s in seeds
         ]
         n = len(trials)
+        accuracy_by_config[cfg.name] = [t.accuracy for t in trials]
         results_by_config[cfg.name] = {
             "solve_rate": round(sum(1 for t in trials if t.solved) / n, 4),
             "mean_accuracy": round(sum(t.accuracy for t in trials) / n, 4),
+            "accuracy_ci95": mean_ci95(accuracy_by_config[cfg.name]),
             "mean_cost": round(sum(t.cost.composite_cost for t in trials) / n, 3),
         }
 
-    full_acc = results_by_config["full_coupled"]["mean_accuracy"]
-    attribution = {
-        cfg.name.replace("no_", ""): round(results_by_config[cfg.name]["mean_accuracy"] - full_acc, 4)
-        for cfg in ABLATION_CONFIGS
-        if cfg.name != "full_coupled"
-    }
+    attribution, attribution_ci = paired_attribution(accuracy_by_config)
     return {
         "topology": topology,
         "num_agents": num_agents,
         "seeds": len(seeds),
         "conditions": results_by_config,
         "stressor_attribution_delta": attribution,
+        "stressor_attribution_ci95": attribution_ci,
     }
 
 
 def format_ablation_table(report: dict[str, object]) -> str:
     lines = [
         f"Coupled Micro-World Leave-One-Out Ablation ({report['topology']} N={report['num_agents']}, {report['seeds']} seeds)",
-        "-" * 74,
-        f"{'Condition':<18} {'Solve':>8} {'Accuracy':>10} {'Mean Cost':>11}",
-        "-" * 74,
+        "-" * 83,
+        f"{'Condition':<18} {'Solve':>8} {'Accuracy':>10} {'+/-95%':>8} {'Mean Cost':>11}",
+        "-" * 83,
     ]
     conditions: dict[str, dict[str, float]] = report["conditions"]  # type: ignore[assignment]
     for name, stats in conditions.items():
+        ci = f"{stats['accuracy_ci95']:.3f}" if stats["accuracy_ci95"] is not None else "-"
         lines.append(
-            f"{name:<18} {stats['solve_rate']:>8.2f} {stats['mean_accuracy']:>10.3f} {stats['mean_cost']:>11.2f}"
+            f"{name:<18} {stats['solve_rate']:>8.2f} {stats['mean_accuracy']:>10.3f} {ci:>8} {stats['mean_cost']:>11.2f}"
         )
-    lines.append("-" * 74)
+    lines.append("-" * 83)
     attr: dict[str, float] = report["stressor_attribution_delta"]  # type: ignore[assignment]
-    parts = ", ".join(f"{k}: {v:+.3f}" for k, v in attr.items())
+    ci95: dict[str, float | None] = report["stressor_attribution_ci95"]  # type: ignore[assignment]
+    parts = ", ".join(
+        f"{k}: {v:+.3f}" + (f" (+/-{ci95[k]:.3f})" if ci95[k] is not None else "") for k, v in attr.items()
+    )
     lines.append(f"Accuracy gained when removing stressor -> {parts}")
     return "\n".join(lines)

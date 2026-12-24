@@ -56,7 +56,7 @@ Combines all four stressors—paid noisy sensors, causal confounding (`x_to_y` v
 ## 4. Ablation and Scaling Protocol
 
 Every swarm evaluation runs matched procedural seeds across at least three configurations:
-1. **Solo baseline (`N=1`)**: One agent given sequential access to all channels under the same total probe budget (isolates whether parallelism and specialization actually help).
+1. **Solo baseline (`N=1`)**: One agent given sequential access to all channels under the same total probe budget (isolates whether parallelism and specialization actually help). The `coupled_microworld` implementations do not meet this yet: solo runs use fewer probes than swarm runs (see Known Limits in `docs/FINDINGS.md`).
 2. **Naive majority swarm (`N=3`, `N=5`)**: Independent workers voting without cross-verification or evidence weighting (demonstrates failure modes under Byzantine faults and partition gaps).
 3. **Evidence-weighted verifier swarm (`N=3`, `N=5`)**: Workers share raw probe tuples, weight updates by likelihood ratio, and cross-verify outlier claims before committing.
 

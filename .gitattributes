@@ -1,0 +1,3 @@
+# The browser sandbox is a self-contained artefact, not the library under test.
+# Excluded from language statistics so the repository reads as Python.
+web/** linguist-detectable=false

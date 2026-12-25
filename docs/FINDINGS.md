@@ -1,6 +1,6 @@
 # Benchmark Findings
 
-This document records verified benchmark runs for the Python swarm runner across matched procedural seeds, leave-one-out stressor attributions, and dry-run checks of the Gemini adapter.
+This document records benchmark runs for the Python swarm runner across matched procedural seeds, leave-one-out stressor attributions, and dry-run checks of the Gemini adapter.
 
 ## 2,000-Seed Reference Topology Scaling
 

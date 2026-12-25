@@ -114,6 +114,6 @@
   <text x="681.8" y="439" class="t-mono" font-size="10" font-weight="600" fill="#94A3B8">+0.014 ± 0.011</text>
   <!-- Footer -->
   <line x1="32" y1="482" x2="1068" y2="482" stroke="#D8D6CE" stroke-width="1"/>
-  <text x="32" y="504" class="t-mono" font-size="10.5" fill="#596575">Source: docs/FINDINGS.md (commit 8a94a9f, 24 Dec 2026) · No live-model tables published</text>
+  <text x="32" y="504" class="t-mono" font-size="10.5" fill="#596575">Source: docs/FINDINGS.md (commit 8a94a9f, 24 Dec 2026)</text>
   <text x="1068" y="504" text-anchor="end" class="t-mono" font-size="10.5" fill="#596575">Dashed = solo → majority drop</text>
 </svg>

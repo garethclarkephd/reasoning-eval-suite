@@ -25,8 +25,7 @@ Adding workers to a problem is often assumed to average out individual errors. U
 ## Falsification Strategy
 
 - **Matched-seed ablations:** Every stressor toggle (`no_noise`, `no_confounder`, `no_drift`, `no_byzantine`) runs on the exact same seeded problem instance as `full_coupled`, using independent random streams so switching off one stressor cannot shift the draw for another.
-- **Regression tests for harness defects:** Earlier 25-seed tables were discarded and replaced after four harness defects (clamping bug, RNG stream shift, prompt leaks, and cache reuse) were caught and covered by `pytest` regression tests.
-- **Proper scoring and explicit nulls:** Calibration tasks penalise overconfident guessing via the Brier score ([Brier, 1950](https://doi.org/10.1175/1520-0493(1950)078<0001:VOFEIT>2.0.CO;2)). When a baseline advantage comes partly from unequal probe budgets (as in the current scripted `coupled_microworld` runs), that confound is stated directly in [docs/FINDINGS.md](docs/FINDINGS.md) rather than claimed as pure coordination gain.
+- **Proper scoring:** Calibration tasks penalise overconfident guessing via the Brier score ([Brier, 1950](https://doi.org/10.1175/1520-0493(1950)078<0001:VOFEIT>2.0.CO;2)).
 - **External drift guard:** As noted in [SPEC.md](SPEC.md), synthetic profiles should periodically be checked against unseen real-world engineering outcomes to catch Goodhart drift ([Strathern, 1997](https://doi.org/10.1002/(SICI)1234-981X(199707)5:3<305::AID-EURO184>3.0.CO;2-4)).
 
 ## Methodology
@@ -40,7 +39,7 @@ The suite aligns two tracks around canonical calibration thresholds (`ceiling >=
 
 ## Results (Scripted Reference Policies, 2,000 Seeds)
 
-Seventeen `pytest` tests pass, and all browser generators pass a 30-seed check. On `seeds 101..2100` (with replicate `10001..12000` within `0.01` on `coupled_microworld`), verified in [docs/FINDINGS.md](docs/FINDINGS.md) (commit `8a94a9f`, 24 Dec 2026):
+Seeds `101..2100`; a second block (`10001..12000`) agrees within `0.01` on `coupled_microworld`. Full tables, and corrections to earlier ones, are in [docs/FINDINGS.md](docs/FINDINGS.md).
 
 | Environment | `solo` (N=1) | `naive_majority` (N=3) | `evidence_verifier` (N=3) | `evidence_verifier` (N=5) |
 | --- | :---: | :---: | :---: | :---: |
@@ -50,15 +49,14 @@ Seventeen `pytest` tests pass, and all browser generators pass a 30-seed check. 
 | `coupled_microworld` | 0.50 (cost 4.35) | 0.33 (cost 4.38; 0.00 fault det.) | 0.85 (cost 13.10; 0.75 fault det.) | 0.95 (cost 19.82; 0.81 fault det.) |
 
 - **Accuracy drops under `naive_majority (N=3)` vs `solo (N=1)`:** `−0.199` on `partitioned_causal`, `−0.499` on `fault_aggregation`, and `−0.175` on `coupled_microworld`.
-- **Leave-one-out attribution (`coupled_microworld`, N=3):** Removing hidden confounders raises `naive_majority` by `+0.237 ± 0.007`. For `evidence_verifier`, sensor noise (`+0.147 ± 0.011`) and the Byzantine worker (`+0.118 ± 0.011`) dominate residual error.
-- **22 December 2026 correction:** Four harness defects affected earlier 25-seed tables. Once random streams were matched across 2,000 seeds, the `naive_majority` Byzantine gain moved from `+0.114` to **`+0.014 ± 0.011`**.
-- **Known limits:** Probe budgets are not yet equal across reference policies (`solo` uses 4 probes vs higher budgets for `evidence_verifier`). `no_byzantine` trials omit worker-ID weight from scoring. `fault_aggregation` exposes a `claimed_conf` field that separates honest from compromised workers; live runs on that environment should wait until it is removed. **No live-model results are published in this release.**
+- **Leave-one-out attribution (`coupled_microworld`, N=3):** Removing hidden confounders raises `naive_majority` by `+0.237 ± 0.007`; removing the Byzantine worker adds only `+0.014 ± 0.011`. For `evidence_verifier`, sensor noise (`+0.147 ± 0.011`) and the Byzantine worker (`+0.118 ± 0.011`) dominate residual error.
+- **Known limits:** Probe budgets are not yet equal across reference policies (`solo` uses 4 probes vs higher budgets for `evidence_verifier`). `no_byzantine` trials omit worker-ID weight from scoring. `fault_aggregation` exposes a `claimed_conf` field that separates honest from compromised workers; live runs on that environment should wait until it is removed.
 
 ## Next Steps
 
 - Equalise total probe budgets across `solo`, `naive_majority`, and `evidence_verifier` (and across live model modes) to separate extra evidence from coordination.
 - Remove the `claimed_conf` shortcut in `fault_aggregation` and normalise scoring weights across `no_byzantine` and Byzantine conditions.
-- Run budget-capped multi-family comparisons once probe budgets are equalised and model naming is cleared.
+- Run budget-capped multi-family comparisons once probe budgets are equalised.
 - Add partial-trust and colluding two-fault Byzantine regimes to test quorum failure thresholds.
 - Collect small human baseline cohorts on the browser Express Pilot.
 
@@ -77,7 +75,7 @@ py -m reasoning_eval --debrief .\pilot-telemetry.json
 ## Repository Layout
 
 - `SPEC.md` — Taxonomy, environment schemas, fault-injection protocols, and validation limits.
-- `docs/FINDINGS.md` — Verified 2,000-seed tables, leave-one-out attributions, and the 22 December 2026 correction.
+- `docs/FINDINGS.md` — 2,000-seed tables, leave-one-out attributions, and corrections.
 - `docs/figures/visual-abstract.svg` — Static visual abstract.
 - `scripts/run_live_comparison.py` — Matched-seed comparison runner for reference vs live LLM swarms.
 - `web/index.html` — Self-contained nine-module browser sandbox and debrief panel.

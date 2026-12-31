@@ -6,7 +6,3 @@ __pycache__/
 dist/
 build/
 .venv/
-
-# scratch: local testing only, keep the README
-scratch/*
-!scratch/README.md
